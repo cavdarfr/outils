@@ -398,3 +398,120 @@ export function metadataSummary(meta: ImageMetadata): string {
   if (meta.exif || meta.xmp || meta.other) return 'métadonnées supprimées';
   return 'aucune métadonnée trouvée';
 }
+
+/* ------------------------------------------------------------------ */
+/* Annotations PDF : placement de l'apparence                          */
+/* ------------------------------------------------------------------ */
+
+export type Matrix = [number, number, number, number, number, number];
+
+function applyMatrix([a, b, c, d, e, f]: Matrix, x: number, y: number): Point {
+  return { x: a * x + c * y + e, y: b * x + d * y + f };
+}
+
+/**
+ * Matrice `cm` qui place l'apparence (/AP /N) d'une annotation dans son rectangle, comme un lecteur PDF
+ * (norme ISO 32000, 12.5.5) : la BBox transformée par /Matrix est ramenée sur /Rect. Le flux d'apparence
+ * applique lui-même sa /Matrix lors de `Do`. Renvoie null si la BBox ou le rectangle est vide.
+ */
+export function appearanceMatrix(rect: number[], bbox: number[], matrix: Matrix = [1, 0, 0, 1, 0, 0]): Matrix | null {
+  const [rx1, ry1, rx2, ry2] = rect as [number, number, number, number];
+  const [bx1, by1, bx2, by2] = bbox as [number, number, number, number];
+  const corners = [
+    applyMatrix(matrix, bx1, by1),
+    applyMatrix(matrix, bx2, by1),
+    applyMatrix(matrix, bx1, by2),
+    applyMatrix(matrix, bx2, by2),
+  ];
+  const minX = Math.min(...corners.map((p) => p.x));
+  const maxX = Math.max(...corners.map((p) => p.x));
+  const minY = Math.min(...corners.map((p) => p.y));
+  const maxY = Math.max(...corners.map((p) => p.y));
+  const left = Math.min(rx1, rx2);
+  const bottom = Math.min(ry1, ry2);
+  const width = Math.abs(rx2 - rx1);
+  const height = Math.abs(ry2 - ry1);
+  if (maxX - minX <= 0 || maxY - minY <= 0 || width <= 0 || height <= 0) return null;
+  const sx = width / (maxX - minX);
+  const sy = height / (maxY - minY);
+  return [sx, 0, 0, sy, left - minX * sx, bottom - minY * sy];
+}
+
+/* ------------------------------------------------------------------ */
+/* Dimensions d'image lues dans l'en-tête, avant tout décodage          */
+/* ------------------------------------------------------------------ */
+
+/** Octets à lire en tête de fichier pour trouver les dimensions (la boîte `meta` d'un HEIC est au début). */
+export const HEADER_BYTES = 512 * 1024;
+
+/**
+ * Largeur et hauteur déclarées dans l'en-tête d'un JPEG (SOF), PNG (IHDR), WebP (VP8, VP8L, VP8X)
+ * ou HEIC (plus grande boîte `ispe`, l'image principale ; les vignettes sont plus petites).
+ * Renvoie null si l'en-tête est illisible : l'appelant refuse alors le fichier par prudence.
+ */
+export function imageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  const kind = detectKind(bytes);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const valid = (width: number, height: number) => (width > 0 && height > 0 ? { width, height } : null);
+  if (kind === 'jpeg') {
+    for (const seg of jpegSegments(bytes) ?? []) {
+      const m = seg.marker;
+      // SOF0 à SOF15, sauf DHT (C4), JPG (C8) et DAC (CC).
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc && seg.length >= 9) {
+        return valid(view.getUint16(seg.offset + 7), view.getUint16(seg.offset + 5));
+      }
+    }
+    return null;
+  }
+  if (kind === 'png') {
+    if (bytes.length < 24 || ascii(bytes, 12, 4) !== 'IHDR') return null;
+    return valid(view.getUint32(16), view.getUint32(20));
+  }
+  if (kind === 'webp') {
+    if (bytes.length < 30) return null;
+    const chunk = ascii(bytes, 12, 4);
+    if (chunk === 'VP8 ') {
+      if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null;
+      return valid(view.getUint16(26, true) & 0x3fff, view.getUint16(28, true) & 0x3fff);
+    }
+    if (chunk === 'VP8L') {
+      if (bytes[20] !== 0x2f) return null;
+      const bits = view.getUint32(21, true);
+      return valid((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+    }
+    if (chunk === 'VP8X') {
+      const u24 = (o: number) => bytes[o]! | (bytes[o + 1]! << 8) | (bytes[o + 2]! << 16);
+      return valid(u24(24) + 1, u24(27) + 1);
+    }
+    return null;
+  }
+  if (kind === 'heif') {
+    let best: { width: number; height: number } | null = null;
+    for (let i = 4; i + 16 <= bytes.length; i++) {
+      // Boîte « ispe » : taille (4), type (4), version et drapeaux (4), largeur (4), hauteur (4).
+      if (bytes[i] !== 0x69 || ascii(bytes, i, 4) !== 'ispe') continue;
+      if (view.getUint32(i - 4) !== 20) continue;
+      const width = view.getUint32(i + 8);
+      const height = view.getUint32(i + 12);
+      if (width > 0 && height > 0 && (!best || width * height > best.width * best.height)) best = { width, height };
+    }
+    return best;
+  }
+  return null;
+}
+
+/** Message de refus d'une image trop grande pour la mémoire de l'appareil. */
+export function tooLargeMessage(width: number, height: number): string {
+  const mp = Math.round((width * height) / 1_000_000);
+  return `Image trop grande pour cet appareil (${mp} mégapixels). Utilisez un ordinateur pour cette image.`;
+}
+
+export const UNKNOWN_DIMENSIONS = 'Dimensions de l’image illisibles : fichier endommagé ou variante non prise en charge.';
+
+/** Vérifie, avant décodage, que l'image tient dans le budget de pixels. Lève une erreur lisible sinon. */
+export function assertWithinBudget(header: Uint8Array, budget: number): { width: number; height: number } {
+  const size = imageDimensions(header);
+  if (!size) throw new Error(UNKNOWN_DIMENSIONS);
+  if (size.width * size.height > budget) throw new Error(tooLargeMessage(size.width, size.height));
+  return size;
+}

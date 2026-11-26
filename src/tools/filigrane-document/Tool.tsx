@@ -68,7 +68,7 @@ export default function Tool() {
     let cancelled = false;
     setPreview({ status: 'loading', name: first.name });
     import('./preview')
-      .then(({ previewBase }) => previewBase(first))
+      .then(({ previewBase }) => previewBase(first, pixelBudget(isAppleMobile())))
       .then(
         (base) => !cancelled && setPreview({ status: 'ready', name: first.name, base }),
         (error: unknown) => !cancelled && setPreview({ status: 'error', name: first.name, message: error instanceof Error ? error.message : String(error) }),
@@ -211,7 +211,7 @@ export default function Tool() {
             </p>
           )}
           {preview.status === 'ready' && <canvas ref={canvasRef} role="img" aria-label={`Aperçu du filigrane sur ${preview.name}`} data-testid="preview" />}
-          {preview.status !== 'none' && <figcaption>Aperçu : {preview.name}{first && looksLikePdf(first) ? ' (première page)' : ''}</figcaption>}
+          {preview.status !== 'none' && <figcaption>Aperçu : {preview.name}{first && looksLikePdf(first) ? ' (première page)' : ''}{first && /\.(png|webp)$/i.test(first.name) ? ' · damier : zones transparentes conservées' : ''}</figcaption>}
         </figure>
       </div>
 

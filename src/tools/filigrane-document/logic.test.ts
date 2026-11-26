@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  UNKNOWN_DIMENSIONS,
+  appearanceMatrix,
+  assertWithinBudget,
+  imageDimensions,
   detectKind,
   displaySize,
   displayToPage,
@@ -263,5 +267,65 @@ describe('métadonnées', () => {
     expect(metadataSummary({ exif: true, xmp: false, other: false, gps: true })).toBe('métadonnées supprimées, dont position GPS');
     expect(metadataSummary({ exif: false, xmp: true, other: false, gps: false })).toBe('métadonnées supprimées');
     expect(metadataSummary({ exif: false, xmp: false, other: false, gps: false })).toBe('aucune métadonnée trouvée');
+  });
+});
+
+describe('appearanceMatrix', () => {
+  it('ramène la BBox sur le rectangle', () => {
+    expect(appearanceMatrix([300, 500, 500, 560], [0, 0, 200, 60])).toEqual([1, 0, 0, 1, 300, 500]);
+    expect(appearanceMatrix([10, 20, 110, 70], [0, 0, 200, 100])).toEqual([0.5, 0, 0, 0.5, 10, 20]);
+  });
+
+  it('tient compte de la BBox décalée et de /Matrix (apparence tournée)', () => {
+    // BBox décalée : son coin bas gauche va au coin du rectangle.
+    expect(appearanceMatrix([0, 0, 50, 50], [10, 10, 60, 60])).toEqual([1, 0, 0, 1, -10, -10]);
+    // Rotation de 90° : BBox 100 × 20 devient 20 × 100 (x de -20 à 0).
+    const m = appearanceMatrix([200, 300, 220, 400], [0, 0, 100, 20], [0, 1, -1, 0, 0, 0])!;
+    expect(m).toEqual([1, 0, 0, 1, 220, 300]);
+  });
+
+  it('rectangle inversé accepté, surface nulle refusée', () => {
+    expect(appearanceMatrix([110, 70, 10, 20], [0, 0, 100, 50])).toEqual([1, 0, 0, 1, 10, 20]);
+    expect(appearanceMatrix([0, 0, 0, 10], [0, 0, 10, 10])).toBeNull();
+    expect(appearanceMatrix([0, 0, 10, 10], [0, 0, 0, 0])).toBeNull();
+  });
+});
+
+describe('imageDimensions', () => {
+  const sof = segment(0xc2, [8, 0x0b, 0xb8, 0x0f, 0xa0, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]); // 4000 × 3000, progressif
+
+  it('lit le SOF d’un JPEG', () => {
+    expect(imageDimensions(jpeg(JFIF, EXIF_GPS, sof))).toEqual({ width: 4000, height: 3000 });
+    expect(imageDimensions(jpeg(JFIF))).toBeNull();
+  });
+
+  it('lit l’IHDR d’un PNG', () => {
+    const png = new Uint8Array([0x89, ...enc('PNG\r\n\x1a\n'), 0, 0, 0, 13, ...enc('IHDR'), 0, 0, 0x02, 0x80, 0, 0, 0x01, 0xe0, 8, 6, 0, 0, 0]);
+    expect(imageDimensions(png)).toEqual({ width: 640, height: 480 });
+  });
+
+  it('lit les trois variantes de WebP', () => {
+    const riff = (chunk: string, data: number[]) => new Uint8Array([...enc('RIFF'), 0, 0, 0, 0, ...enc('WEBP'), ...enc(chunk), data.length, 0, 0, 0, ...data]);
+    // VP8 : étiquette de trame (3), code de départ 9D 01 2A, largeur et hauteur sur 14 bits.
+    expect(imageDimensions(riff('VP8 ', [0, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01]))).toEqual({ width: 640, height: 480 });
+    // VP8L : signature 2F, largeur - 1 et hauteur - 1 sur 14 bits chacune.
+    const bits = 639 | (479 << 14);
+    expect(imageDimensions(riff('VP8L', [0x2f, bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, (bits >>> 24) & 255, 0, 0, 0, 0, 0]))).toEqual({ width: 640, height: 480 });
+    // VP8X : drapeaux (4), largeur - 1 et hauteur - 1 sur 24 bits.
+    expect(imageDimensions(riff('VP8X', [0, 0, 0, 0, 0x3f, 0x1f, 0, 0xdf, 0x17, 0]))).toEqual({ width: 8000, height: 6112 });
+    expect(imageDimensions(riff('ABCD', new Array(10).fill(0)))).toBeNull();
+  });
+
+  it('garde la plus grande boîte ispe d’un HEIC', () => {
+    const ispe = (w: number, h: number) => [0, 0, 0, 20, ...enc('ispe'), 0, 0, 0, 0, w >>> 24, (w >> 16) & 255, (w >> 8) & 255, w & 255, h >>> 24, (h >> 16) & 255, (h >> 8) & 255, h & 255];
+    const heic = new Uint8Array([0, 0, 0, 24, ...enc('ftypheic'), 0, 0, 0, 0, ...enc('mif1heic'), ...ispe(320, 240), ...ispe(4032, 3024)]);
+    expect(imageDimensions(heic)).toEqual({ width: 4032, height: 3024 });
+    expect(imageDimensions(new Uint8Array([0, 0, 0, 24, ...enc('ftypheic'), 0, 0, 0, 0, ...enc('mif1heic')]))).toBeNull();
+  });
+
+  it('refuse avant décodage une image au-delà du budget ou aux dimensions illisibles', () => {
+    expect(assertWithinBudget(jpeg(JFIF, sof), 12_000_000)).toEqual({ width: 4000, height: 3000 });
+    expect(() => assertWithinBudget(jpeg(JFIF, sof), 10_000_000)).toThrow('Image trop grande pour cet appareil (12 mégapixels)');
+    expect(() => assertWithinBudget(jpeg(JFIF), 10_000_000)).toThrow(UNKNOWN_DIMENSIONS);
   });
 });

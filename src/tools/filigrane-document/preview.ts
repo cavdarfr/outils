@@ -1,4 +1,4 @@
-import { detectKind } from './logic';
+import { HEADER_BYTES, assertWithinBudget, detectKind, type InputKind } from './logic';
 
 /** Plus grand côté de l'aperçu, en pixels. */
 const PREVIEW_SIDE = 900;
@@ -24,17 +24,34 @@ function decodeOriented(file: File): Promise<ImageBitmap> {
   return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
 }
 
-async function imageBase(file: File, heif: boolean): Promise<HTMLCanvasElement> {
+/** Damier sous une image PNG ou WebP : la transparence est conservée dans le fichier produit. */
+function checkerboard(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  const cell = 12;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#d6d6d6';
+  for (let y = 0; y < height; y += cell) {
+    for (let x = (y / cell) % 2 === 0 ? 0 : cell; x < width; x += cell * 2) ctx.fillRect(x, y, cell, cell);
+  }
+}
+
+async function imageBase(file: File, kind: Exclude<InputKind, 'pdf'>, header: Uint8Array, budget: number): Promise<HTMLCanvasElement> {
+  // Même contrôle que le traitement, avant tout décodage : une image géante ne doit pas faire tomber l'onglet.
+  assertWithinBudget(header, budget);
   let bitmap: ImageBitmap;
   try {
     bitmap = await decodeOriented(file);
   } catch {
-    throw new Error(heif ? PREVIEW_ERRORS.heic : PREVIEW_ERRORS.unreadable);
+    throw new Error(kind === 'heif' ? PREVIEW_ERRORS.heic : PREVIEW_ERRORS.unreadable);
   }
   try {
     const { canvas, ctx } = scaledCanvas(bitmap.width, bitmap.height);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // Fond identique à la sortie : blanc pour un JPG (HEIC compris), damier là où la sortie reste transparente.
+    if (kind === 'png' || kind === 'webp') checkerboard(ctx, canvas.width, canvas.height);
+    else {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     return canvas;
   } finally {
@@ -61,7 +78,8 @@ async function pdfBase(file: File): Promise<HTMLCanvasElement> {
     const viewport = page.getViewport({ scale });
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+    // Annotations et champs dessinés sur la page, comme dans le PDF produit où ils sont aplatis.
+    await page.render({ canvas, canvasContext: ctx, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE }).promise;
     return canvas;
   } finally {
     void task.destroy();
@@ -69,10 +87,10 @@ async function pdfBase(file: File): Promise<HTMLCanvasElement> {
 }
 
 /** Rendu sans filigrane du premier fichier (image ou première page d'un PDF), réduit pour l'aperçu. */
-export async function previewBase(file: File): Promise<HTMLCanvasElement> {
-  const head = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
+export async function previewBase(file: File, budget: number): Promise<HTMLCanvasElement> {
+  const head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
   const kind = detectKind(head);
   if (kind === 'pdf') return pdfBase(file);
-  if (kind) return imageBase(file, kind === 'heif');
+  if (kind) return imageBase(file, kind, head, budget);
   throw new Error(PREVIEW_ERRORS.format);
 }

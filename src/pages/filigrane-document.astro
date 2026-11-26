@@ -21,6 +21,8 @@ import Tool from '../tools/filigrane-document/Tool';
     <p>Cela dépend du destinataire : ce site ne garantit pas qu’une administration ou un organisme acceptera une copie filigranée. En cas de doute, demandez-lui avant l’envoi et gardez le filigrane lisible sans masquer les informations utiles.</p>
     <h3>Le filigrane d’un PDF peut-il être retiré ?</h3>
     <p>Le filigrane est ajouté au PDF comme du texte par-dessus chaque page : un logiciel d’édition de PDF peut le supprimer. Pour une protection plus forte, envoyez plutôt une image (photo ou capture de la page) filigranée : le texte fait alors partie des pixels.</p>
+    <h3>Que deviennent les champs de formulaire et les annotations d’un PDF ?</h3>
+    <p>Ils sont aplatis : leur contenu visible (texte saisi, cases cochées, tampons, notes) est dessiné sur la page, puis le filigrane est ajouté par-dessus. Le PDF produit n’a donc plus de champs remplissables ni d’annotations modifiables ; les liens restent cliquables. Un PDF dont certaines annotations n’ont pas d’apparence enregistrée est refusé, pour ne pas produire une copie dont une partie échapperait au filigrane : enregistrez-le d’abord en PDF depuis votre lecteur (Imprimer, puis « Enregistrer en PDF »).</p>
     <h3>Les informations GPS de mes photos sont-elles conservées ?</h3>
     <p>Non. L’image est redessinée puis enregistrée à nouveau : les métadonnées EXIF et XMP (position GPS, modèle d’appareil, date de prise de vue) disparaissent. L’orientation de la photo est appliquée avant. Le résultat indique ce qui a été retiré.</p>
     <h3>Pourquoi certains caractères sont-ils refusés dans un PDF ?</h3>
@@ -28,6 +30,6 @@ import Tool from '../tools/filigrane-document/Tool';
     <h3>Et les photos HEIC d’iPhone ?</h3>
     <p>Safari les lit et le résultat est enregistré en JPG. Sur les autres navigateurs, convertissez-les d’abord avec <a href="/heic-en-jpg">l’outil HEIC en JPG</a>.</p>
     <h3>Ça ne marche pas avec un PDF protégé ou une très grande image</h3>
-    <p>Un PDF protégé par mot de passe ou chiffré doit d’abord être enregistré sans protection. Les téléphones limitent la mémoire par onglet : sur iPhone et iPad, au-delà d’environ 50 mégapixels, utilisez un ordinateur.</p>
+    <p>Un PDF protégé par mot de passe ou chiffré doit d’abord être enregistré sans protection. Les téléphones limitent la mémoire par onglet : sur iPhone et iPad, une image de plus d’environ 50 mégapixels est refusée avant d’être ouverte ; utilisez un ordinateur. Une image dont les dimensions ne peuvent pas être lues dans l’en-tête est refusée par prudence.</p>
   </Fragment>
 </ToolLayout>

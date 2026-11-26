@@ -5,12 +5,13 @@
 // - fixtures/document-exemple.pdf : 3 pages synthétiques (A4 portrait, page tournée de 90°, paysage avec CropBox décalée) ;
 // - fixtures/photo-exif-gps.jpg : 640 × 480, EXIF fictif (marque « Fictif », orientation 6 = tournée de 90°,
 //   position GPS 0° N 0° E, point fictif au large du golfe de Guinée) ;
-// - fixtures/corrompu.pdf : en-tête PDF suivi d'octets sans structure.
+// - fixtures/corrompu.pdf : en-tête PDF suivi d'octets sans structure ;
+// - fixtures/formulaire-exemple.pdf : champ texte rempli, case cochée, annotation FreeText opaque et lien sans apparence.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PDFDocument, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, PDFString, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 
 // PDF ------------------------------------------------------------------
 
@@ -33,6 +34,52 @@ sizes.forEach(([w, h], i) => {
   if (i === 2) page.setCropBox(40, 30, w - 80, h - 60);
 });
 writeFileSync('fixtures/document-exemple.pdf', await doc.save({ useObjectStreams: false }));
+
+// PDF avec formulaire et annotations --------------------------------------
+
+{
+  const form = await PDFDocument.create();
+  form.setProducer('scripts/make-filigrane-fixtures.mjs');
+  form.setCreationDate(new Date('2026-01-01T00:00:00Z'));
+  form.setModificationDate(new Date('2026-01-01T00:00:00Z'));
+  const helv = await form.embedFont(StandardFonts.Helvetica);
+  const page = form.addPage([595, 842]);
+  page.drawText('Formulaire d’exemple synthétique', { x: 50, y: 780, size: 20, font: helv });
+  const field = form.getForm().createTextField('nom');
+  field.setText('Valeur fictive du champ');
+  field.addToPage(page, { x: 50, y: 680, width: 300, height: 30, font: helv, backgroundColor: rgb(1, 1, 1) });
+  const box = form.getForm().createCheckBox('accord');
+  box.addToPage(page, { x: 50, y: 630, width: 20, height: 20 });
+  box.check();
+
+  // Annotation FreeText opaque, avec son apparence enregistrée.
+  const ap = form.context.register(
+    form.context.stream('1 1 0 rg 0 0 200 60 re f BT /F1 14 Tf 0 0 0 rg 10 25 Td (Mention fictive) Tj ET', {
+      Type: 'XObject',
+      Subtype: 'Form',
+      BBox: [0, 0, 200, 60],
+      Resources: { Font: { F1: helv.ref } },
+    }),
+  );
+  const freeText = form.context.register(
+    form.context.obj({
+      Type: 'Annot',
+      Subtype: 'FreeText',
+      Rect: [300, 500, 500, 560],
+      Contents: PDFString.of('Mention fictive'),
+      DA: PDFString.of('/Helv 14 Tf 0 g'),
+      F: 4,
+      AP: { N: ap },
+    }),
+  );
+  const link = form.context.register(
+    form.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [50, 400, 250, 420], Border: [0, 0, 0], A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } }),
+  );
+  const annots = page.node.lookup(PDFName.of('Annots'));
+  annots.push(freeText);
+  annots.push(link);
+  writeFileSync('fixtures/formulaire-exemple.pdf', await form.save({ useObjectStreams: false }));
+}
 
 // PDF corrompu ----------------------------------------------------------
 
@@ -106,4 +153,4 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
-console.log('fixtures/document-exemple.pdf, fixtures/photo-exif-gps.jpg et fixtures/corrompu.pdf générés');
+console.log('fixtures/document-exemple.pdf, formulaire-exemple.pdf, photo-exif-gps.jpg et corrompu.pdf générés');

@@ -9,6 +9,7 @@ const PDF = 'fixtures/document-exemple.pdf';
 const JPG = 'fixtures/photo-exif-gps.jpg';
 const PNG = 'fixtures/exemple.png';
 const CORRUPT = 'fixtures/corrompu.pdf';
+const FORM = 'fixtures/formulaire-exemple.pdf';
 const TEXT = 'Copie pour l’agence Exemple\nle 26/11/2026 – dossier';
 
 test.beforeEach(async ({ page }) => {
@@ -137,4 +138,68 @@ test('caractère impossible à écrire dans un PDF : avertissement et erreur cla
   const item = page.locator('.file').first();
   await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 30_000 });
   await expect(item.locator('.file-detail')).toContainText('impossible à écrire dans un PDF');
+});
+
+test('PDF avec formulaire : champs et annotations aplatis sous le filigrane', async ({ page, baseURL }) => {
+  const guard = guardNetwork(page, baseURL!);
+  await gotoTool(page, '/filigrane-document');
+  await page.getByLabel('Texte du filigrane').fill(TEXT);
+  await page.getByTestId('file-input').setInputFiles(FORM);
+  await expect(page.getByTestId('preview')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  await expect(page.locator('.file').first()).toHaveAttribute('data-status', 'ok', { timeout: 30_000 });
+  const pdf = await download(page, 0);
+
+  const task = getDocument({ data: pdf.bytes });
+  const doc = await task.promise;
+  const first = await doc.getPage(1);
+  // Seul le lien reste une annotation ; plus aucun champ de formulaire.
+  expect((await first.getAnnotations()).map((a) => a.subtype)).toEqual(['Link']);
+  expect(await doc.getFieldObjects()).toBeNull();
+  // Le texte du champ et de la note fait maintenant partie de la page, comme le filigrane.
+  const text = (await first.getTextContent()).items.map((it) => ('str' in it ? it.str : '')).join(' ');
+  expect(text).toContain('Valeur fictive du champ');
+  expect(text).toContain('Mention fictive');
+  expect(text).toContain('Copie pour l’agence Exemple');
+  await task.destroy();
+  await guard.assertClean();
+});
+
+test('image géante refusée avant décodage, aperçu compris', async ({ page }) => {
+  await gotoTool(page, '/filigrane-document');
+  // En-tête PNG annonçant 20 000 × 20 000 px (400 mégapixels), sans données d'image.
+  const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20, 8, 6, 0, 0, 0, 0, 0, 0, 0]);
+  await page.getByTestId('file-input').setInputFiles({ name: 'geante.png', mimeType: 'image/png', buffer: header });
+  await expect(page.locator('.filigrane-preview [role="alert"]')).toContainText('Image trop grande pour cet appareil (400 mégapixels)', { timeout: 15_000 });
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  const item = page.locator('.file').first();
+  await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 15_000 });
+  await expect(item.locator('.file-detail')).toContainText('Image trop grande pour cet appareil (400 mégapixels)');
+});
+
+test('PNG transparent : aperçu sur damier, sortie transparente', async ({ page }) => {
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles(PNG);
+  const preview = page.getByTestId('preview');
+  await expect(preview).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('figcaption')).toContainText('damier');
+  // Bande transparente à gauche de la fixture : l'aperçu y montre le damier (deux gris différents).
+  const colors = await preview.evaluate((c: HTMLCanvasElement) => {
+    const ctx = c.getContext('2d')!;
+    return [ctx.getImageData(2, 2, 1, 1).data[0], ctx.getImageData(14, 2, 1, 1).data[0]];
+  });
+  expect(new Set(colors).size).toBe(2);
+
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  await expect(page.locator('.file').first()).toHaveAttribute('data-status', 'ok', { timeout: 30_000 });
+  const png = await download(page, 0);
+  // Pixel (2, 2) de la sortie toujours transparent.
+  const alpha = await page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(bitmap, 0, 0);
+    return ctx.getImageData(2, 2, 1, 1).data[3];
+  }, [...png.bytes]);
+  expect(alpha).toBe(0);
 });

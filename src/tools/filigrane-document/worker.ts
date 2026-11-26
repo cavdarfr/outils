@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { serveJobs } from '../../lib/job-host';
 import { drawWatermark } from './draw';
-import { IMAGE_MIME, detectKind, outputFormat, readMetadata, type ImageFormat, type ImageMetadata, type WatermarkSettings } from './logic';
+import { HEADER_BYTES, IMAGE_MIME, assertWithinBudget, detectKind, tooLargeMessage, outputFormat, readMetadata, type ImageFormat, type ImageMetadata, type WatermarkSettings } from './logic';
 
 export interface Payload {
   file: File;
@@ -19,11 +19,6 @@ export const ERRORS = {
   image: 'Image illisible ou endommagée.',
 } as const;
 
-function tooLarge(width: number, height: number): string {
-  const mp = Math.round((width * height) / 1_000_000);
-  return `Image trop grande pour cet appareil (${mp} mégapixels). Utilisez un ordinateur pour cette image.`;
-}
-
 /**
  * Décode en appliquant l'orientation EXIF (comportement par défaut des navigateurs actuels).
  * Un navigateur qui ne connaît pas l'option `from-image` la refuse : nouvel essai sans option.
@@ -40,6 +35,8 @@ async function processPdf(bytes: Uint8Array, settings: WatermarkSettings): Promi
 }
 
 async function processImage(file: File, bytes: Uint8Array, kind: 'jpeg' | 'png' | 'webp' | 'heif', req: Payload): Promise<Result> {
+  // Dimensions lues dans l'en-tête et refus avant décodage : une image géante ne doit pas faire tomber l'onglet.
+  assertWithinBudget(bytes.subarray(0, HEADER_BYTES), req.pixelBudget);
   let bitmap: ImageBitmap;
   try {
     // Orientation EXIF appliquée : la photo est enregistrée telle qu'elle s'affiche.
@@ -49,7 +46,8 @@ async function processImage(file: File, bytes: Uint8Array, kind: 'jpeg' | 'png' 
   }
   try {
     const { width, height } = bitmap;
-    if (width * height > req.pixelBudget) throw new Error(tooLarge(width, height));
+    // Contrôle de secours si l'en-tête sous-estimait la taille réelle.
+    if (width * height > req.pixelBudget) throw new Error(tooLargeMessage(width, height));
     const format = outputFormat(kind) as ImageFormat;
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d');
