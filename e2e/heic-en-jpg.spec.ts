@@ -46,6 +46,31 @@ test('convertit un PNG en PNG redimensionné', async ({ page, baseURL }) => {
   await guard.assertClean();
 });
 
+test("une archive en préparation n'est pas téléchargée après « Effacer »", async ({ page }) => {
+  await gotoTool(page, '/heic-en-jpg');
+  await page.getByTestId('file-input').setInputFiles([PNG, PNG]);
+  await expect(page.locator('.file[data-status="ok"]')).toHaveCount(2, { timeout: 30_000 });
+  // La lecture des résultats pour le ZIP attend un signal de la page : on efface pendant ce temps.
+  await page.evaluate(() => {
+    const original = Blob.prototype.arrayBuffer;
+    const w = window as unknown as { releaseZip: () => void };
+    const gate = new Promise<void>((resolve) => (w.releaseZip = resolve));
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      await gate;
+      return original.call(this);
+    };
+  });
+  let downloads = 0;
+  page.on('download', () => downloads++);
+  await page.getByRole('button', { name: 'Tout télécharger (ZIP)' }).click();
+  await expect(page.getByRole('button', { name: 'Préparation…' })).toBeVisible();
+  await page.getByRole('button', { name: 'Effacer' }).click();
+  await expect(page.locator('.file')).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { releaseZip: () => void }).releaseZip());
+  await page.waitForTimeout(1000);
+  expect(downloads).toBe(0);
+});
+
 test('plusieurs fichiers : archive ZIP', async ({ page, baseURL }) => {
   const guard = guardNetwork(page, baseURL!);
   await gotoTool(page, '/heic-en-jpg');
