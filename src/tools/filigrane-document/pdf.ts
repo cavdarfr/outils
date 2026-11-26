@@ -27,6 +27,7 @@ export const PDF_ERRORS = {
     'Ce PDF demande au lecteur de redessiner ses champs de formulaire : leur affichage ne peut pas être reproduit fidèlement sous le filigrane. Enregistrez-le d’abord en PDF depuis votre lecteur (Imprimer, puis « Enregistrer en PDF ») et réessayez.',
   noRotate:
     'Ce PDF contient, sur une page tournée, des annotations qui ne tournent pas avec la page : impossible de les placer fidèlement sous le filigrane. Enregistrez-le d’abord en PDF depuis votre lecteur (Imprimer, puis « Enregistrer en PDF ») et réessayez.',
+  tooComplex: 'PDF trop complexe pour être traité dans le navigateur.',
   attachment:
     'Ce PDF contient des fichiers joints qui n’ont pas pu être supprimés de façon vérifiable : ils resteraient extractibles sans filigrane. Enregistrez-le d’abord en PDF depuis votre lecteur (Imprimer, puis « Enregistrer en PDF ») et réessayez.',
 } as const;
@@ -104,11 +105,22 @@ function flattenAnnotations(lib: Lib, doc: Doc, page: Page, rotation: number): n
 
     const appearance = normalAppearance(lib, doc, annot);
     if (appearance === undefined) {
-      if (isLink) kept.push(keepLink(lib, doc, annot, entry));
-      else if (subtype !== PDFName.of('FileAttachment')) throw new Error(PDF_ERRORS.annotation);
+      if (isLink) {
+        // Bordure dessinée par le lecteur : reproduite sous le filigrane quand elle est simple, sinon laissée.
+        const border = linkBorderOps(lib, doc, annot);
+        if (border) {
+          ops.push(...withOptionalContent(lib, doc, page, annot, border));
+          clearLinkBorder(lib, doc, annot);
+        }
+        kept.push(keepLink(lib, annot, entry));
+      } else if (subtype !== PDFName.of('FileAttachment')) throw new Error(PDF_ERRORS.annotation);
       continue;
     }
-    if (isLink) kept.push(keepLink(lib, doc, annot, entry));
+    if (isLink) {
+      // Apparence enregistrée : elle remplace la bordure, et elle est dessinée ci-dessous.
+      clearLinkBorder(lib, doc, annot);
+      kept.push(keepLink(lib, annot, entry));
+    }
     if (appearance === null) continue;
     if (flags & NO_ROTATE && rotation !== 0) throw new Error(PDF_ERRORS.noRotate);
 
@@ -124,12 +136,7 @@ function flattenAnnotations(lib: Lib, doc: Doc, page: Page, rotation: number): n
     const ref = appearance.ref instanceof PDFRef ? appearance.ref : doc.context.register(stream);
     const name = page.node.newXObject('Annot', ref);
     const draw = [lib.pushGraphicsState(), lib.concatTransformationMatrix(...cm), lib.drawObject(name), lib.popGraphicsState()];
-    // Visibilité conditionnelle (/OC, calque) : gardée autour du dessin, sinon un calque masqué deviendrait visible.
-    const oc = annot.get(PDFName.of('OC'));
-    if (oc) {
-      const key = optionalContentKey(lib, doc, page, oc);
-      ops.push(lib.PDFOperator.of(lib.PDFOperatorNames.BeginMarkedContentSequence, [PDFName.of('OC'), key]), ...draw, lib.PDFOperator.of(lib.PDFOperatorNames.EndMarkedContent));
-    } else ops.push(...draw);
+    ops.push(...withOptionalContent(lib, doc, page, annot, draw));
   }
   if (ops.length > 0) page.pushOperators(...ops);
   if (kept.length > 0) page.node.set(PDFName.of('Annots'), doc.context.obj(kept));
@@ -173,13 +180,78 @@ function isolatePage(lib: Lib, doc: Doc, page: Page): void {
   node.set(PDFName.of('Resources'), copy);
 }
 
-/** Lien gardé cliquable : apparence retirée (déjà dessinée dans la page) et bordure nulle. */
-function keepLink(lib: Lib, doc: Doc, annot: PdfLib.PDFDict, entry: PdfLib.PDFObject): PdfLib.PDFObject {
-  annot.delete(lib.PDFName.of('AP'));
-  annot.delete(lib.PDFName.of('AS'));
+/** Visibilité conditionnelle (/OC, calque) gardée autour d'un dessin, sinon un calque masqué deviendrait visible. */
+function withOptionalContent(lib: Lib, doc: Doc, page: Page, annot: PdfLib.PDFDict, draw: PdfLib.PDFOperator[]): PdfLib.PDFOperator[] {
+  const oc = annot.get(lib.PDFName.of('OC'));
+  if (!oc) return draw;
+  const key = optionalContentKey(lib, doc, page, oc);
+  return [lib.PDFOperator.of(lib.PDFOperatorNames.BeginMarkedContentSequence, [lib.PDFName.of('OC'), key]), ...draw, lib.PDFOperator.of(lib.PDFOperatorNames.EndMarkedContent)];
+}
+
+/**
+ * Bordure d'un lien sans apparence, telle que la dessine un lecteur : rectangle intérieur au /Rect, couleur /C
+ * (gris, RVB ou CMJN), épaisseur /BS /W ou 3e valeur de /Border, tirets /BS /D ou 4e valeur de /Border ; style
+ * souligné (/S /U) : trait du bas. Renvoie null s'il n'y a rien à dessiner, ou si le style (biseauté, incrusté)
+ * n'est pas reproduit : la bordure est alors laissée au lecteur.
+ */
+function linkBorderOps(lib: Lib, doc: Doc, annot: PdfLib.PDFDict): PdfLib.PDFOperator[] | null {
+  const { PDFName, PDFDict, PDFNumber } = lib;
+  const color = numbers(lib, doc, annot.get(PDFName.of('C')));
+  const rect = numbers(lib, doc, annot.get(PDFName.of('Rect')));
+  if (!color || ![1, 3, 4].includes(color.length) || !rect || rect.length !== 4) return null;
+  const bs = annot.lookupMaybe(PDFName.of('BS'), PDFDict);
+  const border = annot.lookupMaybe(PDFName.of('Border'), lib.PDFArray);
+  let width = 1;
+  let dash: number[] = [];
+  let style = 'S';
+  if (bs) {
+    width = bs.lookupMaybe(PDFName.of('W'), PDFNumber)?.asNumber() ?? 1;
+    style = bs.lookupMaybe(PDFName.of('S'), PDFName)?.decodeText() ?? 'S';
+    if (style === 'D') dash = numbers(lib, doc, bs.get(PDFName.of('D'))) ?? [3];
+  } else if (border) {
+    const values = numbers(lib, doc, doc.context.obj(border.asArray().slice(0, 3)));
+    if (!values || values.length < 3) return null;
+    width = values[2]!;
+    const d = border.size() > 3 ? numbers(lib, doc, border.get(3)) : null;
+    if (d) dash = d;
+  }
+  if (!(width > 0)) return null;
+  if (style !== 'S' && style !== 'D' && style !== 'U') return null;
+  const [x1, y1, x2, y2] = rect as [number, number, number, number];
+  const left = Math.min(x1, x2);
+  const bottom = Math.min(y1, y2);
+  const w = Math.abs(x2 - x1);
+  const h = Math.abs(y2 - y1);
+  const colorOp =
+    color.length === 1
+      ? lib.PDFOperator.of(lib.PDFOperatorNames.StrokingColorGray, color.map((c) => PDFNumber.of(c)))
+      : color.length === 3
+        ? lib.PDFOperator.of(lib.PDFOperatorNames.StrokingColorRgb, color.map((c) => PDFNumber.of(c)))
+        : lib.PDFOperator.of(lib.PDFOperatorNames.StrokingColorCmyk, color.map((c) => PDFNumber.of(c)));
+  const ops = [lib.pushGraphicsState(), colorOp, lib.setLineWidth(width), lib.setDashPattern(dash, 0)];
+  if (style === 'U') {
+    ops.push(lib.moveTo(left, bottom + width / 2), lib.lineTo(left + w, bottom + width / 2), lib.stroke());
+  } else {
+    ops.push(
+      lib.PDFOperator.of(lib.PDFOperatorNames.AppendRectangle, [left + width / 2, bottom + width / 2, w - width, h - width].map((n) => PDFNumber.of(n))),
+      lib.stroke(),
+    );
+  }
+  ops.push(lib.popGraphicsState());
+  return ops;
+}
+
+/** Bordure du lien retirée (déjà dessinée dans la page, ou remplacée par l'apparence aplatie). */
+function clearLinkBorder(lib: Lib, doc: Doc, annot: PdfLib.PDFDict): void {
   annot.set(lib.PDFName.of('Border'), doc.context.obj([0, 0, 0]));
   annot.delete(lib.PDFName.of('BS'));
   annot.delete(lib.PDFName.of('C'));
+}
+
+/** Lien gardé cliquable : apparence retirée (déjà dessinée dans la page). */
+function keepLink(lib: Lib, annot: PdfLib.PDFDict, entry: PdfLib.PDFObject): PdfLib.PDFObject {
+  annot.delete(lib.PDFName.of('AP'));
+  annot.delete(lib.PDFName.of('AS'));
   // Pas de mise en évidence au clic (l'inversion par défaut redessinerait le rectangle par-dessus le filigrane).
   annot.set(lib.PDFName.of('H'), lib.PDFName.of('N'));
   return entry;
@@ -206,61 +278,82 @@ function checkForm(lib: Lib, doc: Doc): void {
   }
 }
 
+/** Clés d'un dictionnaire /EF ou /RF de spécification de fichier (ISO 32000-1, 7.11.4). */
+const FILE_KEYS = new Set(['F', 'UF', 'DOS', 'Mac', 'Unix']);
+
 /**
- * Fichiers joints : leurs flux de données sont remplacés par `null` (flux `/Type /EmbeddedFile`, et flux désignés
- * par `/EF` ou `/RF` d'un `/Filespec`), et `/EF`, `/RF` retirés de ces `/Filespec`. Rien d'autre n'est réécrit :
- * une clé nommée `/AF` ailleurs (forme graphique, glyphe Type 3…) reste intacte. Les associations du catalogue et des
- * pages (`/AF`, `/Names /EmbeddedFiles`, `/Collection`) sont retirées. Renvoie le nombre de flux neutralisés.
- * Lève une erreur si un fichier joint subsiste après coup.
+ * Fichiers joints, reconnus à leur forme et non à `/Type` (facultatif, éventuellement indirect) :
+ * - tout dictionnaire dont `/EF` désigne un dictionnaire de clés F, UF, DOS, Mac ou Unix pointant des flux ;
+ * - tout dictionnaire dont `/RF` désigne un dictionnaire de mêmes clés pointant des tableaux (nom, flux, …) ;
+ * - tout flux dont `/Type`, une fois résolu, vaut `/EmbeddedFile`.
+ * Les flux désignés sont remplacés par `null`, puis `/EF` et `/RF` sont retirés. Une ressource nommée `/EF` ou `/AF`
+ * (forme, police, glyphe…) n'a pas cette forme et reste intacte. Les associations du catalogue et des pages
+ * (`/AF`, `/Names /EmbeddedFiles`, `/Collection`) sont retirées. Renvoie le nombre de flux neutralisés ;
+ * lève une erreur si un fichier joint reste détectable après coup.
  */
 function neutralizeEmbeddedFiles(lib: Lib, doc: Doc): number {
   const { PDFName, PDFDict, PDFArray, PDFStream, PDFRef } = lib;
   const { context } = doc;
-  const targets = new Set<string>();
-  const refs = new Map<string, PdfLib.PDFRef>();
-  const mark = (value: PdfLib.PDFObject | undefined) => {
-    if (value instanceof PDFRef) {
-      refs.set(value.toString(), value);
-      targets.add(value.toString());
-    }
+  const resolve = (v: PdfLib.PDFObject | undefined) => (v instanceof PDFRef ? context.lookup(v) : v);
+  const isEmbeddedStream = (v: PdfLib.PDFObject | undefined) => {
+    const o = resolve(v);
+    return o instanceof PDFStream && resolve(o.dict.get(PDFName.of('Type'))) === PDFName.of('EmbeddedFile');
   };
-  const isFilespec = (d: PdfLib.PDFDict) => d.get(PDFName.of('Type')) === PDFName.of('Filespec');
-  const filespecs: PdfLib.PDFDict[] = [];
-  const visit = (obj: PdfLib.PDFObject, depth: number) => {
-    if (depth > 64) return;
-    if (obj instanceof PDFDict) {
-      if (isFilespec(obj)) filespecs.push(obj);
-      for (const [, v] of obj.entries()) if (!(v instanceof PDFRef)) visit(v, depth + 1);
-    } else if (obj instanceof PDFArray) {
-      for (const v of obj.asArray()) if (!(v instanceof PDFRef)) visit(v, depth + 1);
-    }
+  /** Dictionnaire de fichiers : clés F, UF, DOS, Mac, Unix uniquement, valeurs conformes à `accept`. */
+  const fileDict = (v: PdfLib.PDFObject | undefined, accept: (o: PdfLib.PDFObject | undefined) => boolean) => {
+    const d = resolve(v);
+    if (!(d instanceof PDFDict)) return null;
+    const entries = d.entries();
+    if (entries.length === 0 || !entries.every(([k, val]) => FILE_KEYS.has(k.decodeText()) && accept(resolve(val)))) return null;
+    return entries;
   };
+  const efOf = (d: PdfLib.PDFDict) => fileDict(d.get(PDFName.of('EF')), (o) => o instanceof PDFStream);
+  const rfOf = (d: PdfLib.PDFDict) => fileDict(d.get(PDFName.of('RF')), (o) => o instanceof PDFArray);
+
+  const targets = new Map<string, PdfLib.PDFRef>();
+  const mark = (v: PdfLib.PDFObject | undefined) => {
+    if (v instanceof PDFRef) targets.set(v.toString(), v);
+  };
+  /** Dictionnaires de l'objet, directs et imbriqués, sans suivre les références (parcours itératif borné). */
+  const dictsIn = (root: PdfLib.PDFObject): PdfLib.PDFDict[] => {
+    const out: PdfLib.PDFDict[] = [];
+    const stack = [root];
+    while (stack.length > 0) {
+      const o = stack.pop()!;
+      if (o instanceof PDFStream) stack.push(o.dict);
+      else if (o instanceof PDFDict) {
+        out.push(o);
+        for (const [, v] of o.entries()) if (!(v instanceof PDFRef)) stack.push(v);
+      } else if (o instanceof PDFArray) for (const v of o.asArray()) if (!(v instanceof PDFRef)) stack.push(v);
+    }
+    return out;
+  };
+
   for (const [ref, obj] of context.enumerateIndirectObjects()) {
-    if (obj instanceof PDFStream && obj.dict.get(PDFName.of('Type')) === PDFName.of('EmbeddedFile')) mark(ref);
-    visit(obj instanceof PDFStream ? obj.dict : obj, 0);
-  }
-  for (const spec of filespecs) {
-    const ef = spec.lookupMaybe(PDFName.of('EF'), PDFDict);
-    for (const [, v] of ef?.entries() ?? []) mark(v);
-    const rf = spec.lookupMaybe(PDFName.of('RF'), PDFDict);
-    for (const [, v] of rf?.entries() ?? []) {
-      const arr = context.lookup(v);
-      if (arr instanceof PDFArray) arr.asArray().forEach((item, i) => i % 2 === 1 && mark(item));
+    if (isEmbeddedStream(obj)) mark(ref);
+    for (const d of dictsIn(obj)) {
+      const ef = efOf(d);
+      const rf = rfOf(d);
+      for (const [, v] of ef ?? []) mark(v);
+      for (const [, v] of rf ?? []) {
+        const arr = resolve(v) as PdfLib.PDFArray;
+        arr.asArray().forEach((item, i) => i % 2 === 1 && mark(item));
+      }
+      if (ef) d.delete(PDFName.of('EF'));
+      if (rf) d.delete(PDFName.of('RF'));
     }
-    spec.delete(PDFName.of('EF'));
-    spec.delete(PDFName.of('RF'));
   }
-  for (const key of targets) context.assign(refs.get(key)!, lib.PDFNull);
+  for (const ref of targets.values()) context.assign(ref, lib.PDFNull);
 
   doc.catalog.lookupMaybe(PDFName.of('Names'), PDFDict)?.delete(PDFName.of('EmbeddedFiles'));
   doc.catalog.delete(PDFName.of('AF'));
   doc.catalog.delete(PDFName.of('Collection'));
   for (const page of doc.getPages()) page.node.delete(PDFName.of('AF'));
 
-  // Vérification : plus aucun flux de fichier joint, plus aucun /Filespec avec /EF.
+  // Vérification : plus aucun flux de fichier joint, plus aucun dictionnaire /EF ou /RF de fichiers.
   for (const [, obj] of context.enumerateIndirectObjects()) {
-    if (obj instanceof PDFStream && obj.dict.get(PDFName.of('Type')) === PDFName.of('EmbeddedFile')) throw new Error(PDF_ERRORS.attachment);
-    if (obj instanceof PDFDict && isFilespec(obj) && obj.get(PDFName.of('EF'))) throw new Error(PDF_ERRORS.attachment);
+    if (isEmbeddedStream(obj)) throw new Error(PDF_ERRORS.attachment);
+    for (const d of dictsIn(obj)) if (efOf(d) || rfOf(d)) throw new Error(PDF_ERRORS.attachment);
   }
   return targets.size;
 }
@@ -269,13 +362,18 @@ function neutralizeEmbeddedFiles(lib: Lib, doc: Doc): number {
  * Supprime les objets que plus rien ne référence (pièces jointes, apparences et champs retirés) : pdf-lib écrit
  * sinon tous les objets connus, et une pièce jointe retirée du catalogue resterait lisible dans le fichier.
  */
+/** Objets visités au plus par la purge : au-delà, le PDF est refusé plutôt que de bloquer l'onglet. */
+const MAX_PRUNE_VISITS = 20_000_000;
+
 function pruneUnreferenced(lib: Lib, doc: Doc): void {
   const { context } = doc;
   const reached = new Set<string>();
   const stack: PdfLib.PDFObject[] = [];
   const { Root, Info } = context.trailerInfo;
   for (const start of [Root, Info]) if (start) stack.push(start);
+  let visits = 0;
   while (stack.length > 0) {
+    if (++visits > MAX_PRUNE_VISITS) throw new Error(PDF_ERRORS.tooComplex);
     const obj = stack.pop()!;
     if (obj instanceof lib.PDFRef) {
       const key = obj.toString();
@@ -286,7 +384,8 @@ function pruneUnreferenced(lib: Lib, doc: Doc): void {
     } else if (obj instanceof lib.PDFDict) {
       for (const [, value] of obj.entries()) stack.push(value);
     } else if (obj instanceof lib.PDFArray) {
-      stack.push(...obj.asArray());
+      // Un par un : un très grand tableau passé en arguments dépasserait la pile.
+      for (const item of obj.asArray()) stack.push(item);
     } else if (obj instanceof lib.PDFStream) {
       stack.push(obj.dict);
     }

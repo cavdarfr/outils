@@ -381,3 +381,100 @@ describe('contre-revue', () => {
     expect(elem.get(PDFName.of('P'))).toEqual(out.catalog.get(PDFName.of('StructTreeRoot')));
   });
 });
+
+describe('contre-revue 9f93b27', () => {
+  const run = (doc: PDFDocument) => doc.save().then((b) => watermarkPdf(b, settings));
+
+  it('pièce jointe : /Type du Filespec indirect, flux sans /Type, et /EF sans /Type du tout', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([100, 100]);
+    const typeRef = doc.context.register(PDFName.of('Filespec'));
+    const f1 = doc.context.register(doc.context.stream('secret-numero-un'));
+    const f2 = doc.context.register(doc.context.stream('secret-numero-deux'));
+    const spec1 = doc.context.register(doc.context.obj({ Type: typeRef, F: PDFString.of('a.txt'), EF: { F: f1 } }));
+    const spec2 = doc.context.register(doc.context.obj({ F: PDFString.of('b.txt'), EF: { UF: f2 } }));
+    const elem = doc.context.register(doc.context.obj({ Type: 'StructElem', S: 'Document', AF: [spec1, spec2] }));
+    doc.catalog.set(PDFName.of('StructTreeRoot'), doc.context.obj({ Type: 'StructTreeRoot', K: elem }));
+    const result = await run(doc);
+    expect(result.attachmentsRemoved).toBe(2);
+    const text = Buffer.from(result.bytes).toString('latin1');
+    expect(text).not.toContain('secret-numero-un');
+    expect(text).not.toContain('secret-numero-deux');
+    const out = await PDFDocument.load(result.bytes);
+    for (const [, o] of out.context.enumerateIndirectObjects()) {
+      if (o instanceof PDFDict) {
+        expect(o.get(PDFName.of('EF'))).toBeUndefined();
+        expect(o.get(PDFName.of('RF'))).toBeUndefined();
+      }
+    }
+  });
+
+  it('lien sans /AP avec bordure rouge de 4 pt : bordure dessinée sous le filigrane, puis retirée du lien', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const link = doc.context.register(
+      doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [20, 30, 120, 80], Border: [0, 0, 4], C: [1, 0, 0], A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } }),
+    );
+    const dashed = doc.context.register(
+      doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [20, 100, 120, 150], BS: { W: 2, S: 'D', D: [3, 2] }, C: [0, 0, 1], A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } }),
+    );
+    page.node.set(PDFName.of('Annots'), doc.context.obj([link, dashed]));
+    const out = await PDFDocument.load((await run(doc)).bytes);
+    const content = pageContent(out, 0);
+    // Rectangle rouge de 4 pt, intérieur au /Rect (décalé d'un demi-trait), tracé avant le filigrane.
+    const border = content.search(/1 0 0 RG\s+4 w\s+\[\]\s*0 d\s+22 32 96 46 re\s+S/);
+    expect(border).toBeGreaterThan(-1);
+    expect(content).toMatch(/0 0 1 RG\s+2 w\s+\[3 2\] 0 d\s+21 101 98 48 re\s+S/);
+    expect(content.indexOf('436F70696520706F7572')).toBeGreaterThan(border);
+    for (const ref of out.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).asArray()) {
+      const l = out.context.lookup(ref, PDFDict);
+      expect(l.lookup(PDFName.of('Border'), PDFArray).asArray().map(String)).toEqual(['0', '0', '0']);
+      expect(l.get(PDFName.of('BS'))).toBeUndefined();
+    }
+  });
+
+  it('lien sans couleur /C : bordure laissée telle quelle (rien à reproduire)', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const link = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [20, 30, 120, 80], Border: [0, 0, 2] }));
+    page.node.set(PDFName.of('Annots'), doc.context.obj([link]));
+    const out = await PDFDocument.load((await run(doc)).bytes);
+    const l = out.context.lookup(out.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).get(0), PDFDict);
+    expect(l.lookup(PDFName.of('Border'), PDFArray).asArray().map(String)).toEqual(['0', '0', '2']);
+  });
+
+  it('150 000 références dans /Contents : pas de dépassement de pile', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([100, 100]);
+    const s = doc.context.register(doc.context.stream(' '));
+    page.node.set(PDFName.of('Contents'), doc.context.obj(new Array(150_000).fill(s)));
+    await expect(run(doc)).resolves.toMatchObject({ pages: 1 });
+  }, 60_000);
+});
+
+describe('non-régression : ressources nommées /EF', () => {
+  it('forme, police et glyphe Type 3 nommés /EF restent intacts', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const form = doc.context.register(doc.context.stream('0 1 0 rg 0 0 20 20 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 20, 20] }));
+    const helv = doc.context.register(doc.context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica' }));
+    const glyph = doc.context.register(doc.context.stream('1000 0 0 0 750 750 d1 0 0 750 750 re f'));
+    const t3 = doc.context.register(
+      doc.context.obj({
+        Type: 'Font', Subtype: 'Type3', FontBBox: [0, 0, 750, 750], FontMatrix: [0.001, 0, 0, 0.001, 0, 0],
+        CharProcs: { EF: glyph }, Encoding: { Type: 'Encoding', Differences: [65, PDFName.of('EF')] }, FirstChar: 65, LastChar: 65, Widths: [1000],
+      } as never),
+    );
+    page.node.set(PDFName.of('Resources'), doc.context.obj({ XObject: { EF: form }, Font: { EF: helv, T3: t3 } }));
+    page.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream('q /EF Do Q BT /EF 12 Tf 10 10 Td (x) Tj ET BT /T3 20 Tf 50 50 Td (A) Tj ET')));
+    const result = await watermarkPdf(await doc.save(), settings);
+    expect(result.attachmentsRemoved).toBe(0);
+    const out = await PDFDocument.load(result.bytes);
+    const res = out.getPage(0).node.Resources()!;
+    expect(out.context.lookup(res.lookup(PDFName.of('XObject'), PDFDict).get(PDFName.of('EF')))).toBeInstanceOf(PDFRawStream);
+    const fonts = res.lookup(PDFName.of('Font'), PDFDict);
+    expect(fonts.lookup(PDFName.of('EF'), PDFDict).get(PDFName.of('BaseFont'))).toBe(PDFName.of('Helvetica'));
+    const procs = fonts.lookup(PDFName.of('T3'), PDFDict).lookup(PDFName.of('CharProcs'), PDFDict);
+    expect(out.context.lookup(procs.get(PDFName.of('EF')))).toBeInstanceOf(PDFRawStream);
+  });
+});

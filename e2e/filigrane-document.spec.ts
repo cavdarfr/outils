@@ -232,12 +232,16 @@ test('WebP : reste un WebP, ou PNG annoncé pour ce fichier si le navigateur ne 
   }
 });
 
-/** PNG RGB 64 × 48 sans canal alpha ni tRNS, généré pour le test. */
-function rgbPng(): Buffer {
+/** PNG 64 × 48 généré pour le test : RGB sans alpha ni tRNS, ou RGBA entièrement opaque. */
+function rgbPng(alpha = false): Buffer {
   const w = 64;
   const h = 48;
-  const raw = Buffer.alloc((w * 3 + 1) * h, 0x80);
-  for (let y = 0; y < h; y++) raw[y * (w * 3 + 1)] = 0;
+  const bpp = alpha ? 4 : 3;
+  const raw = Buffer.alloc((w * bpp + 1) * h, 0x80);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * bpp + 1)] = 0;
+    if (alpha) for (let x = 0; x < w; x++) raw[y * (w * bpp + 1) + 1 + x * 4 + 3] = 255;
+  }
   const table = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -260,7 +264,7 @@ function rgbPng(): Buffer {
   ihdr.writeUInt32BE(w, 0);
   ihdr.writeUInt32BE(h, 4);
   ihdr[8] = 8;
-  ihdr[9] = 2;
+  ihdr[9] = alpha ? 6 : 2;
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
@@ -269,4 +273,55 @@ test('PNG sans transparence : pas de damier ni de mention', async ({ page }) => 
   await page.getByTestId('file-input').setInputFiles({ name: 'opaque.png', mimeType: 'image/png', buffer: rgbPng() });
   await expect(page.getByTestId('preview')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('figcaption')).toHaveText('Aperçu : opaque.png');
+});
+
+test('PNG RGBA entièrement opaque : pas de damier ni de mention', async ({ page }) => {
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles({ name: 'opaque-rgba.png', mimeType: 'image/png', buffer: rgbPng(true) });
+  await expect(page.getByTestId('preview')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('figcaption')).toHaveText('Aperçu : opaque-rgba.png');
+});
+
+test('un réglage ou la sélection qui change invalide et révoque les anciens téléchargements', async ({ page }) => {
+  await page.addInitScript(() => {
+    const revoked: string[] = [];
+    (window as unknown as { __revoked: string[] }).__revoked = revoked;
+    const original = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = (url: string) => {
+      revoked.push(url);
+      original(url);
+    };
+  });
+  await gotoTool(page, '/filigrane-document');
+  await page.getByLabel('Texte du filigrane').fill('Copie pour agence A');
+  await page.getByTestId('file-input').setInputFiles(PNG);
+  await expect(page.getByTestId('preview')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  const link = page.locator('.file').first().getByRole('link', { name: 'Télécharger' });
+  await expect(link).toBeVisible({ timeout: 30_000 });
+  const first = await link.getAttribute('href');
+
+  // Changement de texte : le résultat « agence A » n'est plus téléchargeable et son URL est révoquée.
+  await page.getByLabel('Texte du filigrane').fill('Copie pour agence B');
+  await expect(page.locator('.file')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __revoked: string[] }).__revoked)).toContain(first);
+
+  // Même chose quand la sélection change.
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  await expect(link).toBeVisible({ timeout: 30_000 });
+  const second = await link.getAttribute('href');
+  await page.getByRole('button', { name: 'Vider la sélection' }).click();
+  await expect(page.locator('.file')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __revoked: string[] }).__revoked)).toContain(second);
+});
+
+test('HEIC non lu par le navigateur : message qui renvoie vers la conversion', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Chromium ne lit pas le HEIC ; Safari peut le lire.');
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles('fixtures/exemple.heic');
+  await expect(page.locator('.filigrane-preview [role="alert"]')).toContainText('HEIC', { timeout: 30_000 });
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  const item = page.locator('.file').first();
+  await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 30_000 });
+  await expect(item.locator('.file-detail')).toContainText('/heic-en-jpg');
 });

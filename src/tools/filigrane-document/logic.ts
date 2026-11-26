@@ -183,17 +183,6 @@ export function mosaic({ width, height, blockWidth, blockHeight, angle, density 
   const right = width + radius;
   const bottom = -radius;
   const top = height + radius;
-  // Plafond : répétitions estimées par la surface ; au-delà, le pas grandit dans les deux directions
-  // (texte minuscule sur une très grande page).
-  const estimate = ((right - left) * (top - bottom)) / (stepAlong * stepAcross);
-  // Marge de 20 % pour les bouts de rangées : la troncature finale ne coupe alors jamais la page.
-  const target = MAX_REPEATS * 0.8;
-  if (estimate > target) {
-    const factor = Math.sqrt(estimate / target);
-    stepAlong *= factor;
-    stepAcross *= factor;
-  }
-  // Rangées bornées par la projection du rectangle sur l'axe perpendiculaire au texte.
   const corners = [
     [left - cx, bottom - cy],
     [right - cx, bottom - cy],
@@ -201,13 +190,11 @@ export function mosaic({ width, height, blockWidth, blockHeight, angle, density 
     [right - cx, top - cy],
   ];
   const across = corners.map(([x, y]) => x! * perp.x + y! * perp.y);
-  const jMin = Math.ceil(Math.min(...across) / stepAcross);
-  const jMax = Math.floor(Math.max(...across) / stepAcross);
-  const points: Point[] = [];
-  for (let j = jMin; j <= jMax && points.length < MAX_REPEATS; j++) {
-    const shift = Math.abs(j) % 2 === 1 ? 0.5 : 0;
-    const b = j * stepAcross;
-    // Segment de la rangée à l'intérieur du rectangle : intervalle de `a` pour x puis pour y.
+  const bLo = Math.min(...across);
+  const bHi = Math.max(...across);
+
+  /** Segment [aLo, aHi] de la rangée `b` à l'intérieur du rectangle, ou null. */
+  const segment = (b: number): [number, number] | null => {
     let aLo = -Infinity;
     let aHi = Infinity;
     for (const [base, d, lo, hi] of [
@@ -215,7 +202,7 @@ export function mosaic({ width, height, blockWidth, blockHeight, angle, density 
       [cy + b * perp.y, dir.y, bottom, top],
     ] as const) {
       if (Math.abs(d) < 1e-12) {
-        if (base < lo || base > hi) aHi = -Infinity;
+        if (base < lo || base > hi) return null;
         continue;
       }
       const t1 = (lo - base) / d;
@@ -223,12 +210,43 @@ export function mosaic({ width, height, blockWidth, blockHeight, angle, density 
       aLo = Math.max(aLo, Math.min(t1, t2));
       aHi = Math.min(aHi, Math.max(t1, t2));
     }
-    if (aLo > aHi) continue;
-    for (let i = Math.ceil(aLo / stepAlong - shift); i <= Math.floor(aHi / stepAlong - shift) && points.length < MAX_REPEATS; i++) {
-      const a = (i + shift) * stepAlong;
-      points.push({ x: cx + a * dir.x + b * perp.x, y: cy + a * dir.y + b * perp.y });
+    return aLo <= aHi ? [aLo, aHi] : null;
+  };
+  /** Visite chaque position de la grille (rangée par rangée) ; `visit` renvoie false pour arrêter. */
+  const walk = (sa: number, sb: number, visit: (a: number, b: number) => boolean) => {
+    for (let j = Math.ceil(bLo / sb); j <= Math.floor(bHi / sb); j++) {
+      const b = j * sb;
+      const seg = segment(b);
+      if (!seg) continue;
+      const shift = Math.abs(j) % 2 === 1 ? 0.5 : 0;
+      for (let i = Math.ceil(seg[0] / sa - shift); i <= Math.floor(seg[1] / sa - shift); i++) if (!visit((i + shift) * sa, b)) return;
     }
+  };
+  /** Nombre exact de positions, calculé par la longueur des segments (sans les énumérer). */
+  const count = (sa: number, sb: number) => {
+    let n = 0;
+    const rows = Math.floor(bHi / sb) - Math.ceil(bLo / sb) + 1;
+    if (rows > 4 * MAX_REPEATS) return Infinity;
+    for (let j = Math.ceil(bLo / sb); j <= Math.floor(bHi / sb); j++) {
+      const seg = segment(j * sb);
+      if (!seg) continue;
+      const shift = Math.abs(j) % 2 === 1 ? 0.5 : 0;
+      n += Math.max(0, Math.floor(seg[1] / sa - shift) - Math.ceil(seg[0] / sa - shift) + 1);
+    }
+    return n;
+  };
+  // Plafond : au-delà de MAX_REPEATS positions, le pas grandit dans la même proportion dans les deux directions,
+  // jusqu'à ce que le compte exact tienne. La grille est ensuite parcourue entière, sans coupure.
+  for (let n = count(stepAlong, stepAcross); n > MAX_REPEATS; n = count(stepAlong, stepAcross)) {
+    const factor = Number.isFinite(n) ? Math.max(1.02, Math.sqrt(n / MAX_REPEATS)) : 2;
+    stepAlong *= factor;
+    stepAcross *= factor;
   }
+  const points: Point[] = [];
+  walk(stepAlong, stepAcross, (a, b) => {
+    points.push({ x: cx + a * dir.x + b * perp.x, y: cy + a * dir.y + b * perp.y });
+    return true;
+  });
   return points;
 }
 
@@ -468,8 +486,12 @@ export function stripJpegMetadata(bytes: Uint8Array): Uint8Array | null {
   return out;
 }
 
-/** Phrase affichée après traitement d'une image : ce qui a été retiré. */
-export function metadataSummary(meta: ImageMetadata): string {
+/**
+ * Phrase affichée après traitement d'une image : ce qui a été retiré. `analyzed` faux (HEIC, dont les métadonnées
+ * ne sont pas lues) : l'image réencodée ne les conserve pas, sans détail.
+ */
+export function metadataSummary(meta: ImageMetadata, analyzed = true): string {
+  if (!analyzed) return 'métadonnées non conservées (image réencodée)';
   if (meta.gps) return 'métadonnées supprimées, dont position GPS';
   if (meta.exif || meta.xmp || meta.other) return 'métadonnées supprimées';
   return 'aucune métadonnée trouvée';
@@ -718,6 +740,8 @@ export interface ChunkScan {
 const MAX_META_READ = 1024 * 1024;
 const MAX_CHUNKS = 200_000;
 
+export const SCAN_LIMIT = 'Structure de l’image trop complexe pour être vérifiée (animation, métadonnées) : fichier refusé par prudence.';
+
 /**
  * Parcourt les blocs d'un PNG ou d'un WebP en ne lisant que leurs en-têtes, plus le contenu des blocs de
  * métadonnées (EXIF borné à 1 Mio, début d'iTXt). Les données d'image (IDAT, VP8…) ne sont jamais lues :
@@ -732,7 +756,9 @@ export async function scanImageChunks(kind: 'png' | 'webp', size: number, read: 
   let count = 0;
   if (kind === 'png') {
     let seenData = false;
-    for (let offset = 8; offset + 8 <= size && count++ < MAX_CHUNKS; ) {
+    for (let offset = 8; offset + 8 <= size; ) {
+      // Limite atteinte avant la fin : impossible de conclure (animation, métadonnées), refus commun aperçu/traitement.
+      if (++count > MAX_CHUNKS) throw new Error(SCAN_LIMIT);
       const head = await read(offset, offset + 8);
       if (head.length < 8) break;
       const length = u32be(head, 0);
@@ -755,7 +781,8 @@ export async function scanImageChunks(kind: 'png' | 'webp', size: number, read: 
       offset = data + length + 4;
     }
   } else {
-    for (let offset = 12; offset + 8 <= size && count++ < MAX_CHUNKS; ) {
+    for (let offset = 12; offset + 8 <= size; ) {
+      if (++count > MAX_CHUNKS) throw new Error(SCAN_LIMIT);
       const head = await read(offset, offset + 8);
       if (head.length < 8) break;
       const type = ascii(head, 0, 4);

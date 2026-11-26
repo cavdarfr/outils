@@ -58,7 +58,31 @@ export default function Tool() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const jobs = useFileJobs<Payload, Result>(createWorker);
 
-  const set = <K extends keyof WatermarkSettings>(key: K, value: WatermarkSettings[K]) => setSettings((s) => ({ ...s, [key]: value }));
+  const [notice, setNotice] = useState<string | null>(null);
+
+  /**
+   * Résultats obtenus avec d'autres réglages ou une autre sélection : retirés et leurs URL révoquées, dans le
+   * gestionnaire même du changement (un ancien filigrane, « agence A », ne doit plus être téléchargeable).
+   * Pendant un traitement, les réglages et la sélection sont verrouillés.
+   */
+  function invalidate() {
+    if (jobs.items.length > 0) jobs.clear();
+  }
+
+  const set = <K extends keyof WatermarkSettings>(key: K, value: WatermarkSettings[K]) => {
+    setSettings((s) => ({ ...s, [key]: value }));
+    invalidate();
+  };
+
+  function changeSelection(update: (files: File[]) => File[]) {
+    if (jobs.busy) {
+      setNotice('Traitement en cours : ajoutez ou retirez des fichiers une fois terminé.');
+      return;
+    }
+    setNotice(null);
+    setSelection(update);
+    invalidate();
+  }
 
   // Date du jour côté navigateur (la page est construite à l'avance).
   useEffect(() => set('text', `Copie le ${frenchDate(new Date())}`), []);
@@ -118,7 +142,7 @@ export default function Tool() {
           if (res.attachmentsRemoved > 0) notes.push('pièces jointes retirées');
           return { blob: res.blob, name: outputName(file.name, 'pdf'), detail: notes.join(' · ') };
         }
-        const notes = [`${res.width} × ${res.height} px`, formatBytes(res.blob.size), metadataSummary(res.metadata)];
+        const notes = [`${res.width} × ${res.height} px`, formatBytes(res.blob.size), metadataSummary(res.metadata, res.analyzed)];
         if (res.reduced) notes.push('réduite pour la mémoire de cet appareil');
         if (res.fallback) notes.push('enregistrée en PNG (WebP non pris en charge par ce navigateur)');
         return { blob: res.blob, name: outputName(file.name, res.format), detail: notes.join(' · ') };
@@ -129,11 +153,16 @@ export default function Tool() {
   return (
     <div class="tool filigrane">
       <Dropzone
-        onFiles={(files) => setSelection((s) => [...s, ...files])}
+        onFiles={(files) => changeSelection((s) => [...s, ...files])}
         accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.heic,.heif"
         title="Déposez vos documents ici"
         hint="ou touchez pour choisir · PDF, JPG, PNG, WebP"
       />
+      {notice && (
+        <p class="warning" role="status">
+          {notice}
+        </p>
+      )}
       <p class="hint">
         Photo HEIC d’iPhone : si l’aperçu échoue, convertissez-la d’abord avec <a href="/heic-en-jpg">l’outil HEIC en JPG</a>.
       </p>
@@ -146,14 +175,14 @@ export default function Tool() {
             </strong>{' '}
             : {selection.map((f) => f.name).join(', ')}
           </p>
-          <button type="button" class="button" onClick={() => setSelection([])} disabled={jobs.busy}>
+          <button type="button" class="button" onClick={() => changeSelection(() => [])} disabled={jobs.busy}>
             Vider la sélection
           </button>
         </div>
       )}
 
       <div class="filigrane-layout">
-        <fieldset class="options filigrane-options">
+        <fieldset class="options filigrane-options" disabled={jobs.busy}>
           <legend class="visually-hidden">Réglages du filigrane</legend>
           <label class="option option-text">
             <span class="option-label">Texte du filigrane</span>

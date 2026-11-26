@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SCAN_LIMIT,
   MAX_REPEATS,
   OUTPUT_MAX_SIDE,
   scanImageChunks,
@@ -485,5 +486,33 @@ describe('contre-revue', () => {
       expect((await scan(riff(c('VP8L', [0x2f, 0, 0, 0, 0x00, 0])))).transparent).toBe(false);
       expect((await scan(riff(c('VP8 ', new Array(20).fill(0))))).transparent).toBe(false);
     });
+  });
+});
+
+describe('contre-revue 9f93b27', () => {
+  it('mosaïque plafonnée sans coupure : page 14 400 × 3, « I », 0°, 5 %, Dense', () => {
+    const size = fontSizeFor(14400, 3, 5);
+    // Largeur de « I » en Helvetica-Bold : 0,278 em.
+    const points = mosaic({ width: 14400, height: 3, blockWidth: 0.278 * size, blockHeight: size * 1.2, angle: 0, density: 'dense' });
+    expect(points.length).toBeLessThanOrEqual(2500);
+    const xs = points.map((p) => p.x);
+    const last = xs.reduce((m, x) => Math.max(m, x), -Infinity);
+    const first = xs.reduce((m, x) => Math.min(m, x), Infinity);
+    expect(first).toBeLessThan(14400 * 0.01);
+    expect(last).toBeGreaterThan(14400 * 0.99);
+  });
+
+  it('limite de lecture atteinte avant de pouvoir conclure : erreur, pas « non animé »', async () => {
+    const enc8 = (s: string) => [...s].map((c) => c.charCodeAt(0));
+    const empty = (type: string) => [0, 0, 0, 0, ...enc8(type), 0, 0, 0, 0];
+    const head = [0x89, ...enc8('PNG\r\n\x1a\n'), 0, 0, 0, 13, ...enc8('IHDR'), 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0, 0, 0, 0];
+    const filler = new Uint8Array(200_001 * 12);
+    for (let i = 0; i < 200_001; i++) filler.set(empty('zzZz'), i * 12);
+    const png = new Uint8Array([...head, ...filler, ...[0, 0, 0, 8, ...enc8('acTL'), 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]]);
+    await expect(scanImageChunks('png', png.length, async (s, e) => png.subarray(s, e))).rejects.toThrow(SCAN_LIMIT);
+  }, 60_000);
+
+  it('HEIC : résumé exact (métadonnées non analysées mais non conservées)', () => {
+    expect(metadataSummary({ exif: false, xmp: false, other: false, gps: false }, false)).toBe('métadonnées non conservées (image réencodée)');
   });
 });

@@ -35,6 +35,8 @@ export type Result =
       /** Vrai si l'image a été réduite pour tenir dans la surface de canvas autorisée. */
       reduced: boolean;
       metadata: ImageMetadata;
+      /** Faux pour un HEIC : métadonnées non lues (mais non conservées, l'image étant réencodée). */
+      analyzed: boolean;
       fallback: boolean;
     };
 
@@ -110,7 +112,7 @@ async function processImage(file: File, header: Uint8Array, kind: 'jpeg' | 'png'
     // Safari n'encode pas le WebP et renvoie un PNG à la place : le nom suit le format réel.
     const actual = (Object.entries(IMAGE_MIME).find(([, mime]) => mime === blob.type)?.[0] ?? 'png') as ImageFormat;
     if (blob.type !== IMAGE_MIME[actual]) blob = new Blob([blob], { type: IMAGE_MIME[actual] });
-    return { kind: 'image', blob, format: actual, width, height, reduced, metadata, fallback: actual !== format };
+    return { kind: 'image', blob, format: actual, width, height, reduced, metadata, analyzed: kind !== 'heif', fallback: actual !== format };
   } finally {
     bitmap.close();
   }

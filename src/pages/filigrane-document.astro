@@ -8,7 +8,7 @@ import Tool from '../tools/filigrane-document/Tool';
   <Fragment slot="help">
     <h2>Comment ça marche</h2>
     <ol>
-      <li>Déposez un ou plusieurs documents : PDF (toutes les pages), JPG, PNG ou WebP. Safari n’enregistre pas le WebP : une image WebP y est enregistrée en PNG, ce qui est indiqué pour le fichier concerné.</li>
+      <li>Déposez un ou plusieurs documents : PDF (toutes les pages), JPG, PNG ou WebP. Si votre navigateur ne sait pas enregistrer le WebP, l’image est enregistrée en PNG, et c’est indiqué pour le fichier concerné.</li>
       <li>Écrivez le texte du filigrane, par exemple « Copie pour l’agence X, le 26/11/2026 – dossier de location », puis réglez l’opacité, la taille, l’angle, la couleur et la répétition en regardant l’aperçu.</li>
       <li>Cliquez sur « Appliquer le filigrane » et téléchargez chaque fichier, ou tous d’un coup dans un ZIP. Un PDF reste un PDF, une image reste une image.</li>
     </ol>
@@ -16,22 +16,22 @@ import Tool from '../tools/filigrane-document/Tool';
     <h3>Mes documents sont-ils envoyés sur un serveur ?</h3>
     <p>Non. Le filigrane est ajouté dans votre navigateur, sur votre appareil. Le site est statique (sans serveur capable de recevoir un fichier) et sa politique de sécurité bloque les connexions vers d’autres domaines. Le code est public et vérifiable.</p>
     <h3>À quoi sert un filigrane sur une copie de pièce d’identité ?</h3>
-    <p>À protéger vos propres documents quand vous les transmettez : une copie marquée « Copie pour l’agence X, le … » est plus difficile à réutiliser ailleurs (usurpation d’identité, dossier frauduleux). Indiquez le destinataire, la date et l’usage. Le filigrane s’ajoute par-dessus le document, sans en modifier le contenu.</p>
+    <p>À protéger vos propres documents quand vous les transmettez : une copie marquée « Copie pour l’agence X, le … » est plus difficile à réutiliser ailleurs (usurpation d’identité, dossier frauduleux). Indiquez le destinataire, la date et l’usage. Le filigrane s’ajoute par-dessus le document, sans en modifier le texte ni les valeurs (les champs de formulaire et annotations d’un PDF sont aplatis, voir plus bas).</p>
     <h3>Mon document sera-t-il accepté avec un filigrane ?</h3>
     <p>Cela dépend du destinataire : ce site ne garantit pas qu’une administration ou un organisme acceptera une copie filigranée. En cas de doute, demandez-lui avant l’envoi et gardez le filigrane lisible sans masquer les informations utiles.</p>
     <h3>Le filigrane d’un PDF peut-il être retiré ?</h3>
     <p>Le filigrane est ajouté au PDF comme du texte par-dessus chaque page : un logiciel d’édition de PDF peut le supprimer. Pour une protection plus forte, envoyez plutôt une image (photo ou capture de la page) filigranée : le texte fait alors partie des pixels.</p>
     <h3>Que deviennent les champs de formulaire et les annotations d’un PDF ?</h3>
-    <p>Ils sont aplatis : ce qui est visible à l’écran (texte saisi, cases cochées, tampons, notes, apparence des liens) est dessiné sur la page, puis le filigrane est ajouté par-dessus. Le PDF produit n’a donc plus de champs remplissables ni d’annotations modifiables ; les liens restent cliquables. Les annotations masquées à l’écran sont retirées, même si elles étaient prévues pour l’impression ; celles affichées à l’écran mais pas à l’impression sont dessinées : la copie s’imprime comme elle s’affiche. Une annotation placée sur un calque garde la visibilité de ce calque.</p>
+    <p>Ils sont aplatis : ce qui est visible à l’écran (texte saisi, cases cochées, tampons, notes, apparence ou bordure des liens) est dessiné sur la page, puis le filigrane est ajouté par-dessus. Le PDF produit n’a donc plus de champs remplissables ni d’annotations modifiables ; les liens restent cliquables. Les annotations masquées à l’écran sont retirées, même si elles étaient prévues pour l’impression ; celles affichées à l’écran mais pas à l’impression sont dessinées : la copie s’imprime comme elle s’affiche. Une annotation placée sur un calque garde la visibilité de ce calque.</p>
     <h3>Et les fichiers joints au PDF ?</h3>
     <p>Leur contenu est supprimé, qu’ils soient joints au document, à une annotation ou à un élément de sa structure, car ils resteraient extractibles sans filigrane. Leur nom peut subsister dans le PDF, sans le fichier. Si leur suppression ne peut pas être vérifiée, le PDF est refusé.</p>
     <p>Certains PDF sont refusés pour ne pas produire une copie dont une partie échapperait au filigrane ou afficherait une autre valeur : annotations sans apparence enregistrée, formulaire que le lecteur doit redessiner lui-même, annotations qui ne tournent pas avec une page tournée. Enregistrez-les d’abord en PDF depuis votre lecteur (Imprimer, puis « Enregistrer en PDF »).</p>
     <h3>Les informations GPS de mes photos sont-elles conservées ?</h3>
-    <p>Non. L’image est redessinée puis enregistrée à nouveau : les métadonnées EXIF et XMP (position GPS, modèle d’appareil, date de prise de vue) disparaissent. L’orientation de la photo est appliquée avant. Le résultat indique ce qui a été retiré.</p>
+    <p>Non. L’image est redessinée puis enregistrée à nouveau : les métadonnées EXIF et XMP d’origine (dont la position GPS, la marque et le modèle d’appareil) ne sont pas recopiées. L’orientation de la photo est appliquée avant. Le résultat indique ce qui a été retiré.</p>
     <h3>Pourquoi certains caractères sont-ils refusés dans un PDF ?</h3>
-    <p>Le texte d’un filigrane PDF utilise la police standard Helvetica, qui contient les lettres accentuées françaises, « € », « Œ » et les guillemets, mais pas les émojis ni les alphabets non latins. Sur une image, tous les caractères affichables par votre appareil fonctionnent.</p>
+    <p>Le texte d’un filigrane PDF utilise la police standard Helvetica, qui contient les lettres accentuées françaises, « € », « Œ » et les guillemets, mais pas les émojis ni les alphabets non latins. Sur une image, le texte est dessiné avec une police de votre appareil.</p>
     <h3>Et les photos HEIC d’iPhone ?</h3>
-    <p>Safari les lit et le résultat est enregistré en JPG. Sur les autres navigateurs, convertissez-les d’abord avec <a href="/heic-en-jpg">l’outil HEIC en JPG</a>.</p>
+    <p>Si votre navigateur sait lire le HEIC, le résultat est enregistré en JPG. Sinon, un message vous invite à les convertir d’abord avec <a href="/heic-en-jpg">l’outil HEIC en JPG</a>.</p>
     <h3>Ça ne marche pas avec un PDF protégé ou une très grande image</h3>
     <p>Un PDF protégé par mot de passe ou chiffré doit d’abord être enregistré sans protection. Les téléphones limitent la mémoire par onglet : sur iPhone et iPad, une image de plus de 25 mégapixels est refusée avant d’être ouverte (utilisez un ordinateur), et une image de plus de 16 mégapixels est enregistrée réduite à 16 mégapixels, limite des canvas de Safari. Une image dont les dimensions ne peuvent pas être lues dans l’en-tête est refusée par prudence, ainsi qu’une image animée (PNG ou WebP), dont seule la première image serait gardée.</p>
   </Fragment>

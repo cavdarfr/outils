@@ -32,6 +32,12 @@ function decodeForPreview(file: File, width: number, height: number): Promise<Im
     .catch(() => createImageBitmap(file));
 }
 
+function hasTransparentPixel(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {
+  const data = ctx.getImageData(0, 0, width, height).data;
+  for (let i = 3; i < data.length; i += 4) if (data[i]! < 255) return true;
+  return false;
+}
+
 /** Damier sous une image PNG ou WebP : la transparence est conservée dans le fichier produit. */
 function checkerboard(ctx: CanvasRenderingContext2D, width: number, height: number): void {
   const cell = 12;
@@ -56,12 +62,15 @@ async function imageBase(
 ): Promise<{ canvas: HTMLCanvasElement; transparent: boolean }> {
   // Même contrôle que le traitement, avant tout décodage : une image géante ne doit pas faire tomber l'onglet.
   const size = assertWithinBudget(header, budget);
-  let transparent = false;
+  let alphaPossible = false;
   if (kind === 'png' || kind === 'webp') {
-    // Même parcours par tranches que le traitement : animation et transparence réelle.
-    const scan = await scanImageChunks(kind, file.size, async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer()));
+    // Même parcours par tranches que le traitement ; l'annulation est vérifiée avant chaque lecture.
+    const scan = await scanImageChunks(kind, file.size, async (start, end) => {
+      checkAborted(signal);
+      return new Uint8Array(await file.slice(start, end).arrayBuffer());
+    });
     if (scan.animated) throw new Error(ANIMATED);
-    transparent = scan.transparent;
+    alphaPossible = scan.transparent;
   }
   checkAborted(signal);
   let bitmap: ImageBitmap;
@@ -77,13 +86,22 @@ async function imageBase(
       throw new Error(tooLargeMessage(bitmap.width, bitmap.height));
     }
     const { canvas, ctx } = scaledCanvas(bitmap.width, bitmap.height);
-    // Fond identique à la sortie : blanc pour un JPG (HEIC compris), damier là où la sortie reste transparente.
-    if (transparent) checkerboard(ctx, canvas.width, canvas.height);
-    else {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    }
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    // Transparence réelle : au moins un pixel décodé de l'aperçu avec un alpha inférieur à 255.
+    const transparent = alphaPossible && hasTransparentPixel(ctx, canvas.width, canvas.height);
+    // Fond identique à la sortie : blanc pour un JPG ou une image opaque, damier sous les zones transparentes.
+    const background = document.createElement('canvas');
+    background.width = canvas.width;
+    background.height = canvas.height;
+    const bg = background.getContext('2d')!;
+    if (transparent) checkerboard(bg, canvas.width, canvas.height);
+    else {
+      bg.fillStyle = '#ffffff';
+      bg.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.drawImage(background, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
     return { canvas, transparent };
   } finally {
     bitmap.close();
@@ -98,7 +116,10 @@ async function pdfBase(file: File, signal: AbortSignal): Promise<HTMLCanvasEleme
   ]);
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   checkAborted(signal);
-  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), enableXfa: false });
+  const data = new Uint8Array(await file.arrayBuffer());
+  // Annulation pendant la lecture du fichier : PDF.js n'est pas lancé.
+  checkAborted(signal);
+  const task = pdfjs.getDocument({ data, enableXfa: false });
   // Annulation réelle : le chargement et le rendu de PDF.js (et son worker) sont arrêtés.
   const stop = () => void task.destroy();
   signal.addEventListener('abort', stop, { once: true });
