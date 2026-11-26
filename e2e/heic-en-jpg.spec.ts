@@ -53,11 +53,14 @@ test("une archive en préparation n'est pas téléchargée après « Effacer »"
   // La lecture des résultats pour le ZIP attend un signal de la page : on efface pendant ce temps.
   await page.evaluate(() => {
     const original = Blob.prototype.arrayBuffer;
-    const w = window as unknown as { releaseZip: () => void };
+    const w = window as unknown as { releaseZip: () => void; zipReads: number };
     const gate = new Promise<void>((resolve) => (w.releaseZip = resolve));
+    w.zipReads = 0;
     Blob.prototype.arrayBuffer = async function (this: Blob) {
       await gate;
-      return original.call(this);
+      const buffer = await original.call(this);
+      w.zipReads++;
+      return buffer;
     };
   });
   let downloads = 0;
@@ -67,7 +70,9 @@ test("une archive en préparation n'est pas téléchargée après « Effacer »"
   await page.getByRole('button', { name: 'Effacer' }).click();
   await expect(page.locator('.file')).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { releaseZip: () => void }).releaseZip());
-  await page.waitForTimeout(1000);
+  // Les deux résultats ont été lus : l'archive est prête, son téléchargement aurait eu lieu maintenant.
+  await page.waitForFunction(() => (window as unknown as { zipReads: number }).zipReads === 2);
+  await page.waitForTimeout(500);
   expect(downloads).toBe(0);
 });
 
