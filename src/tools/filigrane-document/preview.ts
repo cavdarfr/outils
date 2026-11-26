@@ -1,5 +1,8 @@
 import { ANIMATED, HEADER_BYTES, assertInputSize, assertWithinBudget, detectKind, scanImageChunks, tooLargeMessage, type InputKind, type PixelBudget } from './logic';
 
+/** Surface maximale d'une image décodée par PDF.js pour l'aperçu. */
+const PREVIEW_MAX_IMAGE_PIXELS = 16_000_000;
+
 /** Plus grand côté de l'aperçu, en pixels. */
 const PREVIEW_SIDE = 900;
 
@@ -119,7 +122,8 @@ async function pdfBase(file: File, signal: AbortSignal): Promise<HTMLCanvasEleme
   const data = new Uint8Array(await file.arrayBuffer());
   // Annulation pendant la lecture du fichier : PDF.js n'est pas lancé.
   checkAborted(signal);
-  const task = pdfjs.getDocument({ data, enableXfa: false });
+  // Images de plus de 16 Mpx non décodées (page affichée sans elles) et canvas internes bornés à 64 Mo.
+  const task = pdfjs.getDocument({ data, enableXfa: false, maxImageSize: PREVIEW_MAX_IMAGE_PIXELS, canvasMaxAreaInBytes: PREVIEW_MAX_IMAGE_PIXELS * 4 });
   // Annulation réelle : le chargement et le rendu de PDF.js (et son worker) sont arrêtés.
   const stop = () => void task.destroy();
   signal.addEventListener('abort', stop, { once: true });

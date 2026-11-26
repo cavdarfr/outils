@@ -356,3 +356,28 @@ test('ZIP en préparation puis changement du destinataire : aucun téléchargeme
   await page.waitForTimeout(2000);
   expect(downloads).toEqual([]);
 });
+
+test('aperçu PDF : une image de plus de 16 Mpx n’est pas décodée, l’aperçu reste utilisable', async ({ page }) => {
+  const { PDFDocument, PDFName } = await import('@cantoo/pdf-lib');
+  const w = 4500;
+  const h = 4000;
+  const raw = Buffer.alloc(w * h * 3);
+  for (let i = 0; i < raw.length; i += 3) raw[i] = 255; // rouge uni
+  const doc = await PDFDocument.create();
+  const p = doc.addPage([200, 200]);
+  const img = doc.context.register(
+    doc.context.flateStream(raw, { Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 }),
+  );
+  p.node.set(PDFName.of('Resources'), doc.context.obj({ XObject: { Im: img } }));
+  p.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream('q 200 0 0 200 0 0 cm /Im Do Q')));
+  const bytes = Buffer.from(await doc.save());
+
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles({ name: 'grande-image.pdf', mimeType: 'application/pdf', buffer: bytes });
+  const preview = page.getByTestId('preview');
+  await expect(preview).toBeVisible({ timeout: 60_000 });
+  // L'image n'est pas rendue (fond blanc au centre) au lieu d'un décodage de 18 Mpx.
+  const center = await preview.evaluate((c: HTMLCanvasElement) => [...c.getContext('2d')!.getImageData(c.width / 2, c.height / 2, 1, 1).data]);
+  expect(center[0]).toBeGreaterThan(200);
+  expect(center[1]).toBeGreaterThan(150);
+});

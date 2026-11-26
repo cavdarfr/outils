@@ -1,4 +1,5 @@
 import type * as PdfLib from '@cantoo/pdf-lib';
+import * as pdfLib from '@cantoo/pdf-lib';
 import {
   LINE_HEIGHT,
   appearanceMatrix,
@@ -29,6 +30,9 @@ export const PDF_ERRORS = {
     'Ce PDF contient, sur une page tournée, des annotations qui ne tournent pas avec la page : impossible de les placer fidèlement sous le filigrane. Enregistrez-le d’abord en PDF depuis votre lecteur (Imprimer, puis « Enregistrer en PDF ») et réessayez.',
   tooComplex: 'PDF trop complexe pour être traité dans le navigateur.',
   attachment: 'Ce PDF contient des pièces jointes ; retirez-les avant d’ajouter un filigrane.',
+  xfa: 'Ce PDF contient un formulaire XFA ; imprimez-le en PDF avant d’ajouter un filigrane.',
+  openPopup:
+    'Ce PDF contient une note ouverte dont le texte ne peut pas être placé sous le filigrane ; fermez-la, ou imprimez le PDF en PDF, avant d’ajouter un filigrane.',
 } as const;
 
 type Lib = typeof PdfLib;
@@ -84,7 +88,7 @@ function normalAppearance(lib: Lib, doc: Doc, annot: PdfLib.PDFDict): { ref: Pdf
  * fait refuser le fichier ; une pièce jointe sans apparence est simplement retirée.
  * Renvoie le nombre de pièces jointes (annotations FileAttachment) retirées.
  */
-function flattenAnnotations(lib: Lib, doc: Doc, page: Page, rotation: number): void {
+function flattenAnnotations(lib: Lib, doc: Doc, page: Page, rotation: number, budget: OpsBudget): void {
   const { PDFName, PDFDict, PDFRef, PDFNumber } = lib;
   const annots = page.node.lookupMaybe(PDFName.of('Annots'), lib.PDFArray);
   if (!annots) return;
@@ -95,8 +99,15 @@ function flattenAnnotations(lib: Lib, doc: Doc, page: Page, rotation: number): v
     if (!(annot instanceof PDFDict)) continue;
     const subtype = annot.lookupMaybe(PDFName.of('Subtype'), PDFName);
     const isLink = subtype === PDFName.of('Link');
-    // Bulles d'une note : leur contenu n'est pas dessiné sur la page ; la note elle-même est aplatie.
-    if (subtype === PDFName.of('Popup')) continue;
+    // Bulles d'une note : fermées, leur contenu n'est pas dessiné sur la page et la note elle-même est aplatie.
+    // Ouvertes sur une note affichée, le lecteur affiche leur texte, qui ne peut pas être aplati : refus.
+    if (subtype === PDFName.of('Popup')) {
+      const open = annot.lookupMaybe(PDFName.of('Open'), lib.PDFBool)?.asBoolean() ?? false;
+      const parent = annot.lookupMaybe(PDFName.of('Parent'), PDFDict);
+      const parentFlags = parent?.lookupMaybe(PDFName.of('F'), PDFNumber)?.asNumber() ?? 0;
+      if (open && parent && !(parentFlags & INVISIBLE_FLAGS)) throw new Error(PDF_ERRORS.openPopup);
+      continue;
+    }
     const flags = annot.lookupMaybe(PDFName.of('F'), PDFNumber)?.asNumber() ?? 0;
     if (flags & INVISIBLE_FLAGS) continue;
 
@@ -130,7 +141,7 @@ function flattenAnnotations(lib: Lib, doc: Doc, page: Page, rotation: number): v
     const draw = [lib.pushGraphicsState(), lib.concatTransformationMatrix(...cm), lib.drawObject(name), lib.popGraphicsState()];
     ops.push(...withOptionalContent(lib, doc, page, annot, draw));
   }
-  if (ops.length > 0) pushOps(page, ops);
+  if (ops.length > 0) pushOps(page, ops, budget);
   if (kept.length > 0) page.node.set(PDFName.of('Annots'), doc.context.obj(kept));
   else page.node.delete(PDFName.of('Annots'));
 }
@@ -225,24 +236,28 @@ const MAX_DETECTION_VISITS = 5_000_000;
  * moins une entrée non nulle qui, résolue, est un flux ou un dictionnaire (ou, pour `/RF`, un tableau contenant un
  * flux). Un faux positif (ressource nommée `/EF` de même forme) fait seulement refuser le PDF.
  */
-function hasAttachments(lib: Lib, doc: Doc): boolean {
+function hasAttachments(lib: Lib, doc: Doc, budget = MAX_DETECTION_VISITS): boolean {
   const { PDFName, PDFDict, PDFArray, PDFStream, PDFRef } = lib;
   const { context } = doc;
-  const resolve = (v: PdfLib.PDFObject | undefined) => (v instanceof PDFRef ? context.lookup(v) : v);
-  if (doc.catalog.lookupMaybe(PDFName.of('Names'), PDFDict)?.get(PDFName.of('EmbeddedFiles'))) return true;
-  if (doc.catalog.get(PDFName.of('AF'))) return true;
-  for (const page of doc.getPages()) {
-    if (page.node.get(PDFName.of('AF'))) return true;
-    for (const entry of page.node.lookupMaybe(PDFName.of('Annots'), PDFArray)?.asArray() ?? []) {
-      const annot = resolve(entry);
-      if (annot instanceof PDFDict && resolve(annot.get(PDFName.of('Subtype'))) === PDFName.of('FileAttachment')) return true;
-    }
-  }
   let visits = 0;
+  /** Budget partagé ; dépassé, la détection conclut à la présence d'une pièce jointe (refus). */
   const spend = (n = 1) => {
     visits += n;
-    if (visits > MAX_DETECTION_VISITS) throw new Error(PDF_ERRORS.tooComplex);
+    if (visits > budget) throw OVER;
   };
+  /** Suit toute la chaîne de références ; un cycle conclut aussi à la présence d'une pièce jointe. */
+  const resolve = (v: PdfLib.PDFObject | undefined): PdfLib.PDFObject | undefined => {
+    const seen = new Set<string>();
+    while (v instanceof PDFRef) {
+      spend();
+      const key = v.toString();
+      if (seen.has(key)) throw OVER;
+      seen.add(key);
+      v = context.lookup(v);
+    }
+    return v;
+  };
+  const scannedArrays = new Set<PdfLib.PDFArray>();
   const fileEntries = (d: PdfLib.PDFDict, key: 'EF' | 'RF') => {
     const value = resolve(d.get(PDFName.of(key)));
     if (!(value instanceof PDFDict)) return false;
@@ -250,36 +265,74 @@ function hasAttachments(lib: Lib, doc: Doc): boolean {
       spend();
       const target = resolve(v);
       if (target instanceof PDFStream || target instanceof PDFDict) return true;
-      if (key === 'RF' && target instanceof PDFArray && target.asArray().some((item) => resolve(item) instanceof PDFStream)) return true;
+      // Tableau de /RF : examiné une seule fois même s'il est partagé, chaque élément décompté.
+      if (key === 'RF' && target instanceof PDFArray && !scannedArrays.has(target)) {
+        scannedArrays.add(target);
+        for (const item of target.asArray()) {
+          spend();
+          if (resolve(item) instanceof PDFStream) return true;
+        }
+      }
     }
     return false;
   };
-  for (const [, obj] of context.enumerateIndirectObjects()) {
-    // Dictionnaires directs imbriqués dans l'objet, sans suivre les références (chaque objet indirect est vu ici).
-    const stack: PdfLib.PDFObject[] = [obj];
-    while (stack.length > 0) {
-      spend();
-      const o = stack.pop()!;
-      if (o instanceof PDFStream) stack.push(o.dict);
-      else if (o instanceof PDFDict) {
-        if (fileEntries(o, 'EF') || fileEntries(o, 'RF')) return true;
-        for (const [, v] of o.entries()) if (!(v instanceof PDFRef)) stack.push(v);
-      } else if (o instanceof PDFArray) {
-        spend(o.size());
-        for (const v of o.asArray()) if (!(v instanceof PDFRef)) stack.push(v);
+  try {
+    if (resolve(doc.catalog.get(PDFName.of('Names'))) instanceof PDFDict) {
+      const names = resolve(doc.catalog.get(PDFName.of('Names'))) as PdfLib.PDFDict;
+      if (names.get(PDFName.of('EmbeddedFiles'))) return true;
+    }
+    if (doc.catalog.get(PDFName.of('AF'))) return true;
+    for (const page of doc.getPages()) {
+      if (page.node.get(PDFName.of('AF'))) return true;
+      const annots = resolve(page.node.get(PDFName.of('Annots')));
+      for (const entry of annots instanceof PDFArray ? annots.asArray() : []) {
+        const annot = resolve(entry);
+        if (annot instanceof PDFDict && resolve(annot.get(PDFName.of('Subtype'))) === PDFName.of('FileAttachment')) return true;
       }
     }
+    for (const [, obj] of context.enumerateIndirectObjects()) {
+      // Dictionnaires directs imbriqués dans l'objet, sans suivre les références (chaque objet indirect est vu ici).
+      const stack: PdfLib.PDFObject[] = [obj];
+      while (stack.length > 0) {
+        spend();
+        const o = stack.pop()!;
+        if (o instanceof PDFStream) stack.push(o.dict);
+        else if (o instanceof PDFDict) {
+          if (fileEntries(o, 'EF') || fileEntries(o, 'RF')) return true;
+          for (const [, v] of o.entries()) if (!(v instanceof PDFRef)) stack.push(v);
+        } else if (o instanceof PDFArray) {
+          spend(o.size());
+          for (const v of o.asArray()) if (!(v instanceof PDFRef)) stack.push(v);
+        }
+      }
+    }
+    return false;
+  } catch (error) {
+    if (error === OVER) return true;
+    throw error;
   }
-  return false;
 }
 
-/** Opérateurs au plus ajoutés à une page (aplatissement et mosaïque). */
-const MAX_OPS_PER_PAGE = 1_000_000;
+const OVER = Symbol('budget de détection dépassé');
+
+/** Détection des pièces jointes sur un document déjà chargé (exportée pour les tests, budget réglable). */
+export function attachmentScan(doc: Doc, budget = MAX_DETECTION_VISITS): boolean {
+  return hasAttachments(pdfLib, doc, budget);
+}
+
+/** Opérateurs au plus ajoutés à tout le document (aplatissement et mosaïque, toutes pages confondues). */
+const MAX_OPS_DOCUMENT = 1_000_000;
 const OPS_BATCH = 10_000;
 
+/** Compteur unique pour tout le document, décompté avant chaque ajout. */
+interface OpsBudget {
+  left: number;
+}
+
 /** Ajoute des opérateurs par lots : un très grand tableau passé en arguments dépasserait la pile. */
-function pushOps(page: Page, ops: PdfLib.PDFOperator[]): void {
-  if (ops.length > MAX_OPS_PER_PAGE) throw new Error(PDF_ERRORS.tooComplex);
+function pushOps(page: Page, ops: PdfLib.PDFOperator[], budget: OpsBudget): void {
+  budget.left -= ops.length;
+  if (budget.left < 0) throw new Error(PDF_ERRORS.tooComplex);
   for (let i = 0; i < ops.length; i += OPS_BATCH) page.pushOperators(...ops.slice(i, i + OPS_BATCH));
 }
 
@@ -315,12 +368,15 @@ export async function watermarkPdf(
 
   // Pièces jointes : elles resteraient extractibles sans filigrane. Refus plutôt que réécriture du document.
   if (hasAttachments(lib, doc)) throw new Error(PDF_ERRORS.attachment);
+  // Formulaire XFA : son affichage est calculé par le lecteur, il ne peut pas être aplati.
+  if (doc.catalog.lookupMaybe(lib.PDFName.of('AcroForm'), lib.PDFDict)?.get(lib.PDFName.of('XFA'))) throw new Error(PDF_ERRORS.xfa);
 
   // Annotations et champs aplatis d'abord : le filigrane est tracé en dernier, au-dessus de tout.
   // Chaque page reçoit ses propres /Contents et /Resources avant toute modification.
   for (const page of pages) isolatePage(lib, doc, page);
   checkForm(lib, doc);
-  for (const page of pages) flattenAnnotations(lib, doc, page, normalizeRotation(page.getRotation().angle));
+  const opsBudget: OpsBudget = { left: MAX_OPS_DOCUMENT };
+  for (const page of pages) flattenAnnotations(lib, doc, page, normalizeRotation(page.getRotation().angle), opsBudget);
   doc.catalog.delete(lib.PDFName.of('AcroForm'));
 
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -352,7 +408,7 @@ export async function watermarkPdf(
       });
     }
     ops.push(lib.endText(), lib.popGraphicsState());
-    pushOps(page, ops);
+    pushOps(page, ops, opsBudget);
   }
   return { bytes: await doc.save(), pages: pages.length };
 }

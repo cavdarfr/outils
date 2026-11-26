@@ -3,7 +3,7 @@ import { inflateSync } from 'node:zlib';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, degrees } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { imageDimensions, readMetadata, type WatermarkSettings } from './logic';
-import { PDF_ERRORS, watermarkPdf } from './pdf';
+import { PDF_ERRORS, attachmentScan, watermarkPdf } from './pdf';
 
 const settings: WatermarkSettings = {
   text: 'Copie pour l’agence Exemple\nle 26/11/2026 – réservée',
@@ -495,4 +495,77 @@ describe('pile et volume d’opérateurs', () => {
     const text = new Array(100).fill('I').join('\n');
     await expect(watermarkPdf(await doc.save(), { ...settings, text, sizePercent: 2, angle: 0, density: 'dense' })).resolves.toMatchObject({ pages: 1 });
   }, 120_000);
+});
+
+describe('revue finale d7d560f', () => {
+  const refuses = async (doc: PDFDocument, message: string) => expect(watermarkPdf(await doc.save(), settings)).rejects.toThrow(message);
+
+  function withAf(doc: PDFDocument, spec: unknown) {
+    const elem = doc.context.register(doc.context.obj({ Type: 'StructElem', S: 'Document', AF: [spec] } as never));
+    doc.catalog.set(PDFName.of('StructTreeRoot'), doc.context.obj({ Type: 'StructTreeRoot', K: elem }));
+  }
+
+  it.each([2, 3])('/EF atteint par %i références successives : refus', async (hops) => {
+    const doc = await PDFDocument.create();
+    doc.addPage([100, 100]);
+    const file = doc.context.register(doc.context.stream('secret-fictif'));
+    let ef = doc.context.register(doc.context.obj({ F: file }));
+    for (let i = 1; i < hops; i++) ef = doc.context.register(ef);
+    withAf(doc, doc.context.obj({ F: PDFString.of('a.txt'), EF: ef }));
+    await refuses(doc, PDF_ERRORS.attachment);
+  });
+
+  it('cycle de références sur /EF : considéré comme pièce jointe, refus', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([100, 100]);
+    const a = doc.context.nextRef();
+    const b = doc.context.nextRef();
+    doc.context.assign(a, b);
+    doc.context.assign(b, a);
+    withAf(doc, doc.context.obj({ F: PDFString.of('a.txt'), EF: a }));
+    await refuses(doc, PDF_ERRORS.attachment);
+  });
+
+  it('plafond global d’opérateurs, toutes pages confondues', async () => {
+    const doc = await PDFDocument.create();
+    for (let i = 0; i < 3; i++) doc.addPage([14400, 3]);
+    const text = new Array(100).fill('I').join('\n');
+    await expect(watermarkPdf(await doc.save(), { ...settings, text, sizePercent: 2, angle: 0, density: 'dense' })).rejects.toThrow(PDF_ERRORS.tooComplex);
+  }, 120_000);
+
+  it('tableau /RF partagé : examiné une seule fois, chaque élément décompté', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([100, 100]);
+    const items = Array.from({ length: 1000 }, (_, i) => PDFString.of(`partie-${i}`));
+    const shared = doc.context.register(doc.context.obj(items));
+    for (let i = 0; i < 100; i++) doc.context.register(doc.context.obj({ RF: { F: shared } }));
+    // Budget de 10 000 visites : suffisant si le tableau n'est examiné qu'une fois (pas de flux : aucune pièce jointe).
+    expect(attachmentScan(doc, 10_000)).toBe(false);
+    // Budget trop faible pour décompter ses 1000 éléments : considéré comme présent (refus).
+    expect(attachmentScan(doc, 500)).toBe(true);
+  });
+
+  it('formulaire XFA : refus', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([100, 100]);
+    const xfa = doc.context.register(doc.context.stream('<xdp:xdp/>'));
+    doc.catalog.set(PDFName.of('AcroForm'), doc.context.obj({ Fields: [], XFA: xfa }));
+    expect(PDF_ERRORS.xfa).toBe('Ce PDF contient un formulaire XFA ; imprimez-le en PDF avant d’ajouter un filigrane.');
+    await refuses(doc, PDF_ERRORS.xfa);
+  });
+
+  it('bulle /Popup ouverte rattachée à une note affichée : refus ; fermée : acceptée', async () => {
+    for (const open of [true, false]) {
+      const doc = await PDFDocument.create();
+      const page = doc.addPage([200, 200]);
+      const ap = doc.context.register(doc.context.stream('1 1 0 rg 0 0 20 20 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 20, 20] }));
+      const note = doc.context.nextRef();
+      const popup = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Popup', Rect: [30, 30, 180, 120], Parent: note, Open: open }));
+      doc.context.assign(note, doc.context.obj({ Type: 'Annot', Subtype: 'Text', Rect: [10, 10, 30, 30], Contents: PDFString.of('Note fictive'), Popup: popup, AP: { N: ap } }));
+      page.node.set(PDFName.of('Annots'), doc.context.obj([note, popup]));
+      const run = watermarkPdf(await doc.save(), settings);
+      if (open) await expect(run).rejects.toThrow(PDF_ERRORS.openPopup);
+      else await expect(run).resolves.toMatchObject({ pages: 1 });
+    }
+  });
 });
