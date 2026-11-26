@@ -53,6 +53,8 @@ export interface PixelBudget {
   output: number;
   /** Côté le plus long accepté avant décodage, en pixels. */
   maxSide: number;
+  /** Taille de fichier acceptée au plus, contrôlée avant toute lecture (aperçu et traitement). */
+  maxBytes: number;
 }
 
 /** Côté le plus long d'un canvas de sortie (limite courante des navigateurs) ; au-delà, l'image est réduite. */
@@ -66,8 +68,16 @@ export const OUTPUT_MAX_SIDE = 16_384;
  */
 export function pixelBudget(isAppleMobile: boolean): PixelBudget {
   return isAppleMobile
-    ? { decode: 25_000_000, output: 16_000_000, maxSide: 16_384 }
-    : { decode: 120_000_000, output: 120_000_000, maxSide: 32_767 };
+    ? { decode: 25_000_000, output: 16_000_000, maxSide: 16_384, maxBytes: 100 * 1024 * 1024 }
+    : { decode: 120_000_000, output: 120_000_000, maxSide: 32_767, maxBytes: 300 * 1024 * 1024 };
+}
+
+/** Refuse un fichier plus gros que la limite de l'appareil, avant toute lecture. */
+export function assertInputSize(size: number, budget: PixelBudget): void {
+  if (size > budget.maxBytes) {
+    const mo = Math.round(size / (1024 * 1024));
+    throw new Error(`Fichier trop volumineux pour cet appareil (${mo} Mo, ${Math.round(budget.maxBytes / (1024 * 1024))} Mo au plus).`);
+  }
 }
 
 /**
@@ -487,14 +497,17 @@ export function stripJpegMetadata(bytes: Uint8Array): Uint8Array | null {
 }
 
 /**
- * Phrase affichée après traitement d'une image : ce qui a été retiré. `analyzed` faux (HEIC, dont les métadonnées
- * ne sont pas lues) : l'image réencodée ne les conserve pas, sans détail.
+ * Phrase affichée après traitement d'une image. Le réenregistrement ne recopie aucune métadonnée d'origine ;
+ * le détail porte sur ce qui a été détecté dans la partie analysée (en-tête d'un JPEG, blocs d'un PNG ou WebP).
+ * `analyzed` faux : métadonnées non lues (HEIC).
  */
 export function metadataSummary(meta: ImageMetadata, analyzed = true): string {
-  if (!analyzed) return 'métadonnées non conservées (image réencodée)';
-  if (meta.gps) return 'métadonnées supprimées, dont position GPS';
-  if (meta.exif || meta.xmp || meta.other) return 'métadonnées supprimées';
-  return 'aucune métadonnée trouvée';
+  const base = 'métadonnées d’origine non recopiées';
+  if (!analyzed) return `${base} · non analysées`;
+  if (meta.gps) return `${base} · position GPS détectée`;
+  const found = [meta.exif && 'EXIF', meta.xmp && 'XMP', meta.other && 'autres'].filter(Boolean);
+  if (found.length > 0) return `${base} · ${found.join(', ')} détectés`;
+  return `${base} · rien détecté dans la partie analysée`;
 }
 
 /* ------------------------------------------------------------------ */

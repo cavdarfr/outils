@@ -40,3 +40,39 @@ describe('aperçu : annulation réelle', () => {
     await expect(previewBase(file, pixelBudget(false), controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
+
+describe('limite de taille d’entrée avant lecture', () => {
+  /** Faux fichier de taille annoncée énorme : toute lecture est comptée. */
+  function hugeFile(name: string) {
+    let reads = 0;
+    const file = {
+      name,
+      size: 2_000_000_000,
+      type: '',
+      slice: () => {
+        reads++;
+        return new Blob([new Uint8Array(16)]);
+      },
+      arrayBuffer: () => {
+        reads++;
+        return Promise.resolve(new ArrayBuffer(16));
+      },
+    } as unknown as File;
+    return { file, reads: () => reads };
+  }
+
+  it('aperçu : refus sans aucune lecture', async () => {
+    const f = hugeFile('enorme.pdf');
+    await expect(previewBase(f.file, pixelBudget(false), new AbortController().signal)).rejects.toThrow(/trop volumineux/);
+    expect(f.reads()).toBe(0);
+  });
+
+  it('traitement : refus sans aucune lecture', async () => {
+    const { watermarkFile } = await import('./worker');
+    const f = hugeFile('enorme.pdf');
+    await expect(
+      watermarkFile({ file: f.file, pixelBudget: pixelBudget(false), settings: { text: 'x', opacity: 0.3, sizePercent: 5, angle: 30, color: '#808080', density: 'normal' } }),
+    ).rejects.toThrow(/trop volumineux/);
+    expect(f.reads()).toBe(0);
+  });
+});

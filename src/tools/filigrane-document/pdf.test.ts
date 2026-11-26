@@ -233,27 +233,6 @@ describe('cas de la revue', () => {
     }
   });
 
-  it('pièces jointes retirées (/EmbeddedFiles, FileAttachment, /AF)', async () => {
-    const { doc, page } = await onePage();
-    await doc.attach(new TextEncoder().encode('contenu fictif'), 'piece.txt', { mimeType: 'text/plain' });
-    const fs = doc.context.register(doc.context.obj({ Type: 'Filespec', F: PDFString.of('note.txt') }));
-    addAnnot(doc, page, { Type: 'Annot', Subtype: 'FileAttachment', Rect: [0, 0, 20, 20], FS: fs, AP: { N: opaqueAppearance(doc, 20, 20) } });
-    addAnnot(doc, page, { Type: 'Annot', Subtype: 'FileAttachment', Rect: [30, 0, 50, 20], FS: fs });
-    const result = await watermarkPdf(await doc.save(), settings);
-    expect(result.attachmentsRemoved).toBeGreaterThan(0);
-    const out = await PDFDocument.load(result.bytes);
-    expect(annotDicts(out)).toEqual([]);
-    const names = out.catalog.lookupMaybe(PDFName.of('Names'), PDFDict);
-    expect(names?.get(PDFName.of('EmbeddedFiles'))).toBeUndefined();
-    expect(out.catalog.get(PDFName.of('AF'))).toBeUndefined();
-    // Aucun objet de pièce jointe ne subsiste dans le fichier, même non référencé.
-    const leftovers = out.context.enumerateIndirectObjects().filter(([, obj]) => {
-      const dict = obj instanceof PDFDict ? obj : 'dict' in obj && obj.dict instanceof PDFDict ? obj.dict : null;
-      const type = dict?.get(PDFName.of('Type'));
-      return type === PDFName.of('EmbeddedFile') || type === PDFName.of('Filespec');
-    });
-    expect(leftovers).toEqual([]);
-  });
 });
 
 describe('contre-revue', () => {
@@ -303,21 +282,6 @@ describe('contre-revue', () => {
     for (const i of [0, 1]) expect(pageContent(out, i)).toContain('10 10 50 50 re f');
   });
 
-  it('/AF sur un élément de structure : flux du fichier joint neutralisé et compté', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([100, 100]);
-    const file = doc.context.register(doc.context.stream('contenu-joint-fictif', { Type: 'EmbeddedFile' }));
-    const spec = doc.context.register(doc.context.obj({ Type: 'Filespec', F: PDFString.of('joint.txt'), EF: { F: file } }));
-    const elem = doc.context.register(doc.context.obj({ Type: 'StructElem', S: 'Document', AF: [spec] }));
-    doc.catalog.set(PDFName.of('StructTreeRoot'), doc.context.obj({ Type: 'StructTreeRoot', K: elem }));
-    const result = await ok(doc);
-    expect(result.attachmentsRemoved).toBeGreaterThan(0);
-    expect(Buffer.from(result.bytes).includes(Buffer.from('contenu-joint-fictif'))).toBe(false);
-    const out = await PDFDocument.load(result.bytes);
-    const left = out.context.enumerateIndirectObjects().filter(([, o]) => 'dict' in o && (o as PDFRawStream).dict.get(PDFName.of('Type')) === PDFName.of('EmbeddedFile'));
-    expect(left).toEqual([]);
-  });
-
   it('non-régression : une forme nommée /AF et un glyphe Type 3 nommé /AF restent dessinés', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([200, 200]);
@@ -351,17 +315,19 @@ describe('contre-revue', () => {
     await expect(watermarkPdf(await doc.save({ updateFieldAppearances: false }), settings)).resolves.toMatchObject({ pages: 1 });
   });
 
-  it('lien dont l’apparence est retirée : /H /N (pas d’inversion au clic)', async () => {
+  it('lien dont l’apparence est aplatie : /H /N ; lien sans apparence intact', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([100, 100]);
     addAnnot(doc, page, { Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 50, 50], AP: { N: redBox(doc, 50, 50) }, A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } });
     addAnnot(doc, page, { Type: 'Annot', Subtype: 'Link', Rect: [50, 50, 100, 100], A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } });
     const out = await PDFDocument.load((await ok(doc)).bytes);
-    const links = out.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).asArray().map((r) => out.context.lookup(r, PDFDict));
-    for (const l of links) expect(l.get(PDFName.of('H'))).toBe(PDFName.of('N'));
+    const [withAp, withoutAp] = out.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).asArray().map((r) => out.context.lookup(r, PDFDict));
+    expect(withAp!.get(PDFName.of('H'))).toBe(PDFName.of('N'));
+    // Lien sans apparence : laissé intact.
+    expect(withoutAp!.get(PDFName.of('H'))).toBeUndefined();
   });
 
-  it('purge : /Info, /Names /Dests et arbre de structure cyclique conservés', async () => {
+  it('/Info, /Names /Dests et arbre de structure cyclique conservés', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([100, 100]);
     doc.setTitle('Titre fictif');
@@ -385,54 +351,6 @@ describe('contre-revue', () => {
 describe('contre-revue 9f93b27', () => {
   const run = (doc: PDFDocument) => doc.save().then((b) => watermarkPdf(b, settings));
 
-  it('pièce jointe : /Type du Filespec indirect, flux sans /Type, et /EF sans /Type du tout', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([100, 100]);
-    const typeRef = doc.context.register(PDFName.of('Filespec'));
-    const f1 = doc.context.register(doc.context.stream('secret-numero-un'));
-    const f2 = doc.context.register(doc.context.stream('secret-numero-deux'));
-    const spec1 = doc.context.register(doc.context.obj({ Type: typeRef, F: PDFString.of('a.txt'), EF: { F: f1 } }));
-    const spec2 = doc.context.register(doc.context.obj({ F: PDFString.of('b.txt'), EF: { UF: f2 } }));
-    const elem = doc.context.register(doc.context.obj({ Type: 'StructElem', S: 'Document', AF: [spec1, spec2] }));
-    doc.catalog.set(PDFName.of('StructTreeRoot'), doc.context.obj({ Type: 'StructTreeRoot', K: elem }));
-    const result = await run(doc);
-    expect(result.attachmentsRemoved).toBe(2);
-    const text = Buffer.from(result.bytes).toString('latin1');
-    expect(text).not.toContain('secret-numero-un');
-    expect(text).not.toContain('secret-numero-deux');
-    const out = await PDFDocument.load(result.bytes);
-    for (const [, o] of out.context.enumerateIndirectObjects()) {
-      if (o instanceof PDFDict) {
-        expect(o.get(PDFName.of('EF'))).toBeUndefined();
-        expect(o.get(PDFName.of('RF'))).toBeUndefined();
-      }
-    }
-  });
-
-  it('lien sans /AP avec bordure rouge de 4 pt : bordure dessinée sous le filigrane, puis retirée du lien', async () => {
-    const doc = await PDFDocument.create();
-    const page = doc.addPage([200, 200]);
-    const link = doc.context.register(
-      doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [20, 30, 120, 80], Border: [0, 0, 4], C: [1, 0, 0], A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } }),
-    );
-    const dashed = doc.context.register(
-      doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [20, 100, 120, 150], BS: { W: 2, S: 'D', D: [3, 2] }, C: [0, 0, 1], A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } }),
-    );
-    page.node.set(PDFName.of('Annots'), doc.context.obj([link, dashed]));
-    const out = await PDFDocument.load((await run(doc)).bytes);
-    const content = pageContent(out, 0);
-    // Rectangle rouge de 4 pt, intérieur au /Rect (décalé d'un demi-trait), tracé avant le filigrane.
-    const border = content.search(/1 0 0 RG\s+4 w\s+\[\]\s*0 d\s+22 32 96 46 re\s+S/);
-    expect(border).toBeGreaterThan(-1);
-    expect(content).toMatch(/0 0 1 RG\s+2 w\s+\[3 2\] 0 d\s+21 101 98 48 re\s+S/);
-    expect(content.indexOf('436F70696520706F7572')).toBeGreaterThan(border);
-    for (const ref of out.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).asArray()) {
-      const l = out.context.lookup(ref, PDFDict);
-      expect(l.lookup(PDFName.of('Border'), PDFArray).asArray().map(String)).toEqual(['0', '0', '0']);
-      expect(l.get(PDFName.of('BS'))).toBeUndefined();
-    }
-  });
-
   it('lien sans couleur /C : bordure laissée telle quelle (rien à reproduire)', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([200, 200]);
@@ -453,7 +371,7 @@ describe('contre-revue 9f93b27', () => {
 });
 
 describe('non-régression : ressources nommées /EF', () => {
-  it('forme, police et glyphe Type 3 nommés /EF restent intacts', async () => {
+  it('forme et glyphe Type 3 nommés /EF restent intacts ; une police nommée /EF fait refuser le PDF (faux positif assumé)', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([200, 200]);
     const form = doc.context.register(doc.context.stream('0 1 0 rg 0 0 20 20 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 20, 20] }));
@@ -465,16 +383,116 @@ describe('non-régression : ressources nommées /EF', () => {
         CharProcs: { EF: glyph }, Encoding: { Type: 'Encoding', Differences: [65, PDFName.of('EF')] }, FirstChar: 65, LastChar: 65, Widths: [1000],
       } as never),
     );
-    page.node.set(PDFName.of('Resources'), doc.context.obj({ XObject: { EF: form }, Font: { EF: helv, T3: t3 } }));
-    page.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream('q /EF Do Q BT /EF 12 Tf 10 10 Td (x) Tj ET BT /T3 20 Tf 50 50 Td (A) Tj ET')));
+    page.node.set(PDFName.of('Resources'), doc.context.obj({ XObject: { EF: form }, Font: { T3: t3 } }));
+    page.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream('q /EF Do Q BT /T3 20 Tf 50 50 Td (A) Tj ET')));
     const result = await watermarkPdf(await doc.save(), settings);
-    expect(result.attachmentsRemoved).toBe(0);
     const out = await PDFDocument.load(result.bytes);
     const res = out.getPage(0).node.Resources()!;
     expect(out.context.lookup(res.lookup(PDFName.of('XObject'), PDFDict).get(PDFName.of('EF')))).toBeInstanceOf(PDFRawStream);
-    const fonts = res.lookup(PDFName.of('Font'), PDFDict);
-    expect(fonts.lookup(PDFName.of('EF'), PDFDict).get(PDFName.of('BaseFont'))).toBe(PDFName.of('Helvetica'));
-    const procs = fonts.lookup(PDFName.of('T3'), PDFDict).lookup(PDFName.of('CharProcs'), PDFDict);
+    expect(pageContent(out, 0)).toContain('/EF Do');
+    const procs = res.lookup(PDFName.of('Font'), PDFDict).lookup(PDFName.of('T3'), PDFDict).lookup(PDFName.of('CharProcs'), PDFDict);
     expect(out.context.lookup(procs.get(PDFName.of('EF')))).toBeInstanceOf(PDFRawStream);
+
+    // Une police nommée /EF : son dictionnaire ressemble à un /EF de fichiers (entrées résolues en dictionnaires).
+    // La détection, volontairement large, refuse alors le PDF : rien n'est perdu, l'utilisateur est prévenu.
+    const doc2 = await PDFDocument.create();
+    const page2 = doc2.addPage([200, 200]);
+    const desc = doc2.context.register(doc2.context.obj({ Type: 'FontDescriptor', FontName: 'Helvetica' }));
+    const helv2 = doc2.context.register(doc2.context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica', FontDescriptor: desc }));
+    page2.node.set(PDFName.of('Resources'), doc2.context.obj({ Font: { EF: helv2 } }));
+    await expect(watermarkPdf(await doc2.save(), settings)).rejects.toThrow(PDF_ERRORS.attachment);
   });
+});
+
+describe('pièces jointes : refus', () => {
+  async function base() {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([100, 100]);
+    return { doc, page };
+  }
+  const refused = async (doc: PDFDocument) => expect(watermarkPdf(await doc.save(), settings)).rejects.toThrow(PDF_ERRORS.attachment);
+
+  it('message', () => {
+    expect(PDF_ERRORS.attachment).toBe('Ce PDF contient des pièces jointes ; retirez-les avant d’ajouter un filigrane.');
+  });
+
+  it('/Names /EmbeddedFiles', async () => {
+    const { doc } = await base();
+    await doc.attach(new TextEncoder().encode('fictif'), 'a.txt', { mimeType: 'text/plain' });
+    await refused(doc);
+  });
+
+  it('annotation FileAttachment, même sans apparence', async () => {
+    const { doc, page } = await base();
+    const annot = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'FileAttachment', Rect: [0, 0, 20, 20], FS: PDFString.of('note.txt') }));
+    page.node.set(PDFName.of('Annots'), doc.context.obj([annot]));
+    await refused(doc);
+  });
+
+  it('/AF dans le catalogue ou dans une page', async () => {
+    const a = await base();
+    a.doc.catalog.set(PDFName.of('AF'), a.doc.context.obj([]));
+    await refused(a.doc);
+    const b = await base();
+    b.page.node.set(PDFName.of('AF'), b.doc.context.obj([]));
+    await refused(b.doc);
+  });
+
+  it('/EF avec une entrée null et un flux sans /Type, rattaché à un élément de structure', async () => {
+    const { doc } = await base();
+    const file = doc.context.register(doc.context.stream('secret-fictif'));
+    const spec = doc.context.register(doc.context.obj({ F: PDFString.of('a.txt'), EF: { F: file, UF: null } } as never));
+    const elem = doc.context.register(doc.context.obj({ Type: 'StructElem', S: 'Document', AF: [spec] }));
+    doc.catalog.set(PDFName.of('StructTreeRoot'), doc.context.obj({ Type: 'StructTreeRoot', K: elem }));
+    await refused(doc);
+  });
+
+  it('/RF de fichiers liés, avec une entrée null', async () => {
+    const { doc } = await base();
+    const part = doc.context.register(doc.context.stream('partie-fictive'));
+    const rf = doc.context.register(doc.context.obj([PDFString.of('p1'), part]));
+    const spec = doc.context.register(doc.context.obj({ Type: 'Filespec', F: PDFString.of('a.txt'), RF: { F: rf, UF: null } } as never));
+    doc.catalog.set(PDFName.of('Extra'), spec);
+    await refused(doc);
+  });
+
+  it('PDF sans pièce jointe : accepté', async () => {
+    const { doc } = await base();
+    await expect(watermarkPdf(await doc.save(), settings)).resolves.toMatchObject({ pages: 1 });
+  });
+});
+
+describe('liens sans apparence : intacts', () => {
+  it('bordure rouge de 4 pt laissée au lecteur, rien dessiné', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const link = doc.context.register(
+      doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [20, 30, 120, 80], Border: [15, 15, 4], C: [1, 0, 0], A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } }),
+    );
+    page.node.set(PDFName.of('Annots'), doc.context.obj([link]));
+    const out = await PDFDocument.load((await watermarkPdf(await doc.save(), settings)).bytes);
+    const l = out.context.lookup(out.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).get(0), PDFDict);
+    expect(l.lookup(PDFName.of('Border'), PDFArray).asArray().map(String)).toEqual(['15', '15', '4']);
+    expect(l.lookup(PDFName.of('C'), PDFArray).asArray().map(String)).toEqual(['1', '0', '0']);
+    expect(l.get(PDFName.of('H'))).toBeUndefined();
+    expect(pageContent(out, 0)).not.toMatch(/ RG\b/);
+  });
+
+  it('lien /NoRotate sans apparence sur une page tournée : refus, comme toute annotation NoRotate', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    page.setRotation(degrees(90));
+    const link = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [20, 30, 120, 80], F: 16, BS: { W: 2, S: 'U' }, C: [1, 0, 0] }));
+    page.node.set(PDFName.of('Annots'), doc.context.obj([link]));
+    await expect(watermarkPdf(await doc.save(), settings)).rejects.toThrow(PDF_ERRORS.noRotate);
+  });
+});
+
+describe('pile et volume d’opérateurs', () => {
+  it('page 14 400 × 3, 100 lignes « I », 2 %, Dense : pas de dépassement de pile', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([14400, 3]);
+    const text = new Array(100).fill('I').join('\n');
+    await expect(watermarkPdf(await doc.save(), { ...settings, text, sizePercent: 2, angle: 0, density: 'dense' })).resolves.toMatchObject({ pages: 1 });
+  }, 120_000);
 });

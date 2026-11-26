@@ -1,4 +1,4 @@
-import { ANIMATED, HEADER_BYTES, assertWithinBudget, detectKind, scanImageChunks, tooLargeMessage, type InputKind, type PixelBudget } from './logic';
+import { ANIMATED, HEADER_BYTES, assertInputSize, assertWithinBudget, detectKind, scanImageChunks, tooLargeMessage, type InputKind, type PixelBudget } from './logic';
 
 /** Plus grand côté de l'aperçu, en pixels. */
 const PREVIEW_SIDE = 900;
@@ -152,6 +152,8 @@ export interface PreviewBase {
 
 /** Rendu sans filigrane du premier fichier (image ou première page d'un PDF), réduit pour l'aperçu. */
 export async function previewBase(file: File, budget: PixelBudget, signal: AbortSignal): Promise<PreviewBase> {
+  // Même limite de taille que le traitement, avant toute lecture.
+  assertInputSize(file.size, budget);
   const head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
   checkAborted(signal);
   const kind = detectKind(head);

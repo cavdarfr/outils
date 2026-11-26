@@ -5,6 +5,7 @@ import {
   ANIMATED,
   HEADER_BYTES,
   IMAGE_MIME,
+  assertInputSize,
   assertWithinBudget,
   detectKind,
   fitPixels,
@@ -25,7 +26,7 @@ export interface Payload {
 }
 
 export type Result =
-  | { kind: 'pdf'; blob: Blob; pages: number; attachmentsRemoved: number }
+  | { kind: 'pdf'; blob: Blob; pages: number }
   | {
       kind: 'image';
       blob: Blob;
@@ -62,7 +63,6 @@ async function processPdf(file: File, settings: WatermarkSettings): Promise<Resu
     kind: 'pdf',
     blob: new Blob([out.bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }),
     pages: out.pages,
-    attachmentsRemoved: out.attachmentsRemoved,
   };
 }
 
@@ -118,7 +118,10 @@ async function processImage(file: File, header: Uint8Array, kind: 'jpeg' | 'png'
   }
 }
 
-async function process(req: Payload): Promise<Result> {
+/** Traitement d'un fichier (exporté pour les tests). */
+export async function watermarkFile(req: Payload): Promise<Result> {
+  // Taille contrôlée avant toute lecture, comme dans l'aperçu.
+  assertInputSize(req.file.size, req.pixelBudget);
   // Seule la tranche d'en-tête est lue pour reconnaître le fichier et contrôler ses dimensions.
   const header = new Uint8Array(await req.file.slice(0, HEADER_BYTES).arrayBuffer());
   const kind = detectKind(header);
@@ -127,4 +130,4 @@ async function process(req: Payload): Promise<Result> {
   throw new Error(ERRORS.format);
 }
 
-serveJobs(process);
+serveJobs(watermarkFile);

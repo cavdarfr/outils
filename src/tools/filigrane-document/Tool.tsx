@@ -139,7 +139,6 @@ export default function Tool() {
       (file, res) => {
         if (res.kind === 'pdf') {
           const notes = [`${res.pages} page${res.pages > 1 ? 's' : ''}`, formatBytes(res.blob.size)];
-          if (res.attachmentsRemoved > 0) notes.push('pièces jointes retirées');
           return { blob: res.blob, name: outputName(file.name, 'pdf'), detail: notes.join(' · ') };
         }
         const notes = [`${res.width} × ${res.height} px`, formatBytes(res.blob.size), metadataSummary(res.metadata, res.analyzed)];

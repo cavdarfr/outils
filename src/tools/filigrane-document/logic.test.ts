@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assertInputSize,
+  HEADER_BYTES,
   SCAN_LIMIT,
   MAX_REPEATS,
   OUTPUT_MAX_SIDE,
@@ -273,11 +275,6 @@ describe('métadonnées', () => {
     expect(stripJpegMetadata(new Uint8Array([1, 2, 3]))).toBeNull();
   });
 
-  it('résume ce qui a été retiré', () => {
-    expect(metadataSummary({ exif: true, xmp: false, other: false, gps: true })).toBe('métadonnées supprimées, dont position GPS');
-    expect(metadataSummary({ exif: false, xmp: true, other: false, gps: false })).toBe('métadonnées supprimées');
-    expect(metadataSummary({ exif: false, xmp: false, other: false, gps: false })).toBe('aucune métadonnée trouvée');
-  });
 });
 
 describe('appearanceMatrix', () => {
@@ -354,9 +351,9 @@ describe('imageDimensions', () => {
   });
 
   it('refuse avant décodage une image au-delà du budget ou aux dimensions illisibles', () => {
-    expect(assertWithinBudget(jpeg(JFIF, sof), { decode: 12_000_000, output: 12_000_000, maxSide: 32_767 })).toEqual({ width: 4000, height: 3000 });
-    expect(() => assertWithinBudget(jpeg(JFIF, sof), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767 })).toThrow('Image trop grande pour cet appareil (12 mégapixels)');
-    expect(() => assertWithinBudget(jpeg(JFIF), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767 })).toThrow(UNKNOWN_DIMENSIONS);
+    expect(assertWithinBudget(jpeg(JFIF, sof), { decode: 12_000_000, output: 12_000_000, maxSide: 32_767, maxBytes: 1e9 })).toEqual({ width: 4000, height: 3000 });
+    expect(() => assertWithinBudget(jpeg(JFIF, sof), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767, maxBytes: 1e9 })).toThrow('Image trop grande pour cet appareil (12 mégapixels)');
+    expect(() => assertWithinBudget(jpeg(JFIF), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767, maxBytes: 1e9 })).toThrow(UNKNOWN_DIMENSIONS);
   });
 });
 
@@ -512,7 +509,29 @@ describe('contre-revue 9f93b27', () => {
     await expect(scanImageChunks('png', png.length, async (s, e) => png.subarray(s, e))).rejects.toThrow(SCAN_LIMIT);
   }, 60_000);
 
-  it('HEIC : résumé exact (métadonnées non analysées mais non conservées)', () => {
-    expect(metadataSummary({ exif: false, xmp: false, other: false, gps: false }, false)).toBe('métadonnées non conservées (image réencodée)');
+});
+
+describe('métadonnées détectées (partie analysée)', () => {
+  it('résumé : métadonnées d’origine non recopiées, détail de ce qui a été détecté', () => {
+    const none = { exif: false, xmp: false, other: false, gps: false };
+    expect(metadataSummary({ ...none, exif: true, gps: true })).toBe('métadonnées d’origine non recopiées · position GPS détectée');
+    expect(metadataSummary({ ...none, exif: true, xmp: true })).toBe('métadonnées d’origine non recopiées · EXIF, XMP détectés');
+    expect(metadataSummary(none)).toBe('métadonnées d’origine non recopiées · rien détecté dans la partie analysée');
+    expect(metadataSummary(none, false)).toBe('métadonnées d’origine non recopiées · non analysées');
+  });
+
+  it('JPEG dont le XMP est au-delà de la partie analysée : le résumé le dit', () => {
+    const big = new Uint8Array(HEADER_BYTES + 1000);
+    const head = jpeg(JFIF, segment(0xc0, [8, 0, 10, 0, 10, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]));
+    big.set(head.subarray(0, head.length - 2));
+    const header = big.subarray(0, HEADER_BYTES);
+    expect(metadataSummary(readMetadata(header))).toBe('métadonnées d’origine non recopiées · rien détecté dans la partie analysée');
+  });
+
+  it('limite de taille d’entrée, plus basse sur iPhone', () => {
+    expect(pixelBudget(true).maxBytes).toBe(100 * 1024 * 1024);
+    expect(pixelBudget(false).maxBytes).toBe(300 * 1024 * 1024);
+    expect(() => assertInputSize(pixelBudget(true).maxBytes + 1, pixelBudget(true))).toThrow(/trop volumineux/);
+    expect(() => assertInputSize(1000, pixelBudget(true))).not.toThrow();
   });
 });

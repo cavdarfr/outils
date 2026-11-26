@@ -76,7 +76,7 @@ test('lot PDF + photo : filigrane sur chaque page, métadonnées de la photo sup
   const detail = page.locator('.file').nth(1).locator('.file-detail');
   // Orientation EXIF 6 appliquée : 640 × 480 devient 480 × 640.
   await expect(detail).toContainText('480 × 640 px');
-  await expect(detail).toContainText('métadonnées supprimées, dont position GPS');
+  await expect(detail).toContainText('métadonnées d’origine non recopiées · position GPS détectée');
   // Le fichier produit ne contient plus de GPS ni l'EXIF d'origine (Safari peut ajouter un petit EXIF technique sans GPS).
   const meta = readMetadata(jpg.bytes);
   expect(meta.gps).toBe(false);
@@ -324,4 +324,35 @@ test('HEIC non lu par le navigateur : message qui renvoie vers la conversion', a
   const item = page.locator('.file').first();
   await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 30_000 });
   await expect(item.locator('.file-detail')).toContainText('/heic-en-jpg');
+});
+
+test('ZIP en préparation puis changement du destinataire : aucun téléchargement de l’ancien filigrane', async ({ page }) => {
+  // Lecture des blobs suspendue (préparation du ZIP) jusqu'à `__release()`.
+  await page.addInitScript(() => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const w = window as unknown as { __release: () => void; __hold: boolean };
+    w.__release = release;
+    w.__hold = false;
+    const original = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      if (w.__hold) await gate;
+      return original.call(this);
+    };
+  });
+  const downloads: string[] = [];
+  page.on('download', (d) => downloads.push(d.suggestedFilename()));
+  await gotoTool(page, '/filigrane-document');
+  await page.getByLabel('Texte du filigrane').fill('Copie pour agence A');
+  await page.getByTestId('file-input').setInputFiles([PDF, PNG]);
+  await expect(page.getByTestId('preview')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  await expect(page.locator('.file[data-status="ok"]')).toHaveCount(2, { timeout: 60_000 });
+
+  await page.evaluate(() => ((window as unknown as { __hold: boolean }).__hold = true));
+  await page.getByRole('button', { name: 'Tout télécharger (ZIP)' }).click();
+  await page.getByLabel('Texte du filigrane').fill('Copie pour agence B');
+  await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await page.waitForTimeout(2000);
+  expect(downloads).toEqual([]);
 });
