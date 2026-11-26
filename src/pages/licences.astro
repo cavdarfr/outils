@@ -5,8 +5,8 @@ import { LIBHEIF_URL, LIBHEIF_VERSION } from '../tools/heic-en-jpg/vendor';
 const libs = [
   { name: 'libheif', license: 'LGPL-3.0', url: 'https://github.com/strukturag/libheif', use: 'Décodage HEIC quand le navigateur ne le fait pas lui-même' },
   { name: 'libheif-js', license: 'LGPL-3.0', url: 'https://github.com/catdad-experiments/libheif-js', use: 'Compilation de libheif pour le navigateur' },
-  { name: 'pdf-lib (fork @cantoo/pdf-lib)', license: 'MIT', url: 'https://github.com/cantoo-scribe/pdf-lib', use: 'Lecture et écriture des PDF' },
-  { name: 'PDF.js (pdfjs-dist)', license: 'Apache-2.0', url: 'https://github.com/mozilla/pdf.js', use: 'Affichage des pages PDF en miniatures' },
+  { name: 'pdf-lib (fork @cantoo/pdf-lib)', license: 'MIT', url: 'https://github.com/cantoo-scribe/pdf-lib', use: 'Bibliothèque de lecture et d’écriture de PDF, chargée seulement par les outils PDF' },
+  { name: 'PDF.js (pdfjs-dist)', license: 'Apache-2.0', url: 'https://github.com/mozilla/pdf.js', use: 'Bibliothèque de rendu des pages PDF, chargée seulement par les outils PDF' },
   { name: 'fflate', license: 'MIT', url: 'https://github.com/101arrowz/fflate', use: 'Création des archives ZIP' },
   { name: 'Preact', license: 'MIT', url: 'https://github.com/preactjs/preact', use: 'Interface des outils' },
   { name: 'Astro', license: 'MIT', url: 'https://github.com/withastro/astro', use: 'Génération du site' },
