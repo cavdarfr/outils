@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, degrees } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { imageDimensions, readMetadata, type WatermarkSettings } from './logic';
 import { PDF_ERRORS, watermarkPdf } from './pdf';
@@ -142,5 +142,116 @@ describe('fixtures images', () => {
     for (const f of ['fixtures/photo-exif-gps.jpg', 'fixtures/exemple.png', 'fixtures/exemple.heic']) {
       expect(imageDimensions(new Uint8Array(readFileSync(f)))).toEqual({ width: 640, height: 480 });
     }
+  });
+});
+
+describe('cas de la revue', () => {
+  async function onePage(size: [number, number] = [100, 100]) {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage(size);
+    return { doc, page };
+  }
+
+  function opaqueAppearance(doc: PDFDocument, w: number, h: number) {
+    return doc.context.register(doc.context.stream(`1 0 0 rg 0 0 ${w} ${h} re f`, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, w, h] }));
+  }
+
+  function addAnnot(doc: PDFDocument, page: ReturnType<PDFDocument['addPage']>, dict: Record<string, unknown>) {
+    const ref = doc.context.register(doc.context.obj(dict as never));
+    const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    if (annots) annots.push(ref);
+    else page.node.set(PDFName.of('Annots'), doc.context.obj([ref]));
+    return ref;
+  }
+
+  function annotDicts(doc: PDFDocument) {
+    const annots = doc.getPage(0).node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    return (annots?.asArray() ?? []).map((r) => doc.context.lookup(r, PDFDict));
+  }
+
+  it('lien avec apparence opaque : apparence aplatie sous le filigrane, lien gardé sans /AP ni bordure', async () => {
+    const { doc, page } = await onePage();
+    addAnnot(doc, page, { Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 100, 100], AP: { N: opaqueAppearance(doc, 100, 100) }, A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } });
+    const out = await PDFDocument.load((await watermarkPdf(await doc.save(), settings)).bytes);
+    const [link] = annotDicts(out);
+    expect(link!.get(PDFName.of('AP'))).toBeUndefined();
+    expect(link!.lookup(PDFName.of('Border'), PDFArray).asArray().map(String)).toEqual(['0', '0', '0']);
+    const content = pageContent(out, 0);
+    expect(content.indexOf('436F70696520706F7572')).toBeGreaterThan(content.search(/\/Annot-?\d+ Do/));
+    expect(content.search(/\/Annot-?\d+ Do/)).toBeGreaterThan(-1);
+  });
+
+  it('NeedAppearances avec des champs : refus', async () => {
+    const { doc, page } = await onePage([300, 300]);
+    const field = doc.getForm().createTextField('montant');
+    field.setText('900');
+    field.addToPage(page, { x: 10, y: 10, width: 100, height: 20 });
+    doc.getForm().acroForm.dict.set(PDFName.of('NeedAppearances'), doc.context.obj(true));
+    await expect(watermarkPdf(await doc.save({ updateFieldAppearances: false }), settings)).rejects.toThrow(PDF_ERRORS.needAppearances);
+  });
+
+  it('NeedAppearances sans champ affiché : accepté', async () => {
+    const { doc } = await onePage();
+    doc.catalog.set(PDFName.of('AcroForm'), doc.context.obj({ Fields: [], NeedAppearances: true }));
+    await expect(watermarkPdf(await doc.save(), settings)).resolves.toMatchObject({ pages: 1 });
+  });
+
+  it('zone visible = CropBox ∩ MediaBox : filigrane dans la MediaBox', async () => {
+    const { doc, page } = await onePage();
+    page.setCropBox(0, -260, 3000, 3000);
+    const out = await PDFDocument.load((await watermarkPdf(await doc.save(), settings)).bytes);
+    const content = pageContent(out, 0);
+    // Origines du texte : toutes à moins d'un bloc de la MediaBox 100 × 100.
+    const origins = [...content.matchAll(/ (-?[\d.]+) (-?[\d.]+) Tm/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(origins.length).toBeGreaterThan(0);
+    for (const [x, y] of origins) {
+      expect(x).toBeGreaterThan(-150);
+      expect(x).toBeLessThan(250);
+      expect(y).toBeGreaterThan(-150);
+      expect(y).toBeLessThan(250);
+    }
+  });
+
+  it('NoView retiré même avec Print ; sans Print mais visible : aplati', async () => {
+    const { doc, page } = await onePage();
+    addAnnot(doc, page, { Type: 'Annot', Subtype: 'Square', Rect: [0, 0, 50, 50], F: 32 | 4, AP: { N: opaqueAppearance(doc, 50, 50) } });
+    addAnnot(doc, page, { Type: 'Annot', Subtype: 'Square', Rect: [50, 50, 100, 100], F: 0, AP: { N: opaqueAppearance(doc, 50, 50) } });
+    const out = await PDFDocument.load((await watermarkPdf(await doc.save(), settings)).bytes);
+    expect(annotDicts(out)).toEqual([]);
+    expect([...pageContent(out, 0).matchAll(/ Do\b/g)]).toHaveLength(1);
+    expect(pageContent(out, 0)).toMatch(/1 0 0 1 50 50 cm\s+\/Annot-?\d+ Do/);
+  });
+
+  it('NoRotate sur page tournée : refus ; sur page droite : accepté', async () => {
+    for (const rotation of [90, 0]) {
+      const { doc, page } = await onePage();
+      page.setRotation(degrees(rotation));
+      addAnnot(doc, page, { Type: 'Annot', Subtype: 'Stamp', Rect: [10, 10, 40, 40], F: 16 | 4, AP: { N: opaqueAppearance(doc, 30, 30) } });
+      const run = watermarkPdf(await doc.save(), settings);
+      if (rotation) await expect(run).rejects.toThrow(PDF_ERRORS.noRotate);
+      else await expect(run).resolves.toMatchObject({ pages: 1 });
+    }
+  });
+
+  it('pièces jointes retirées (/EmbeddedFiles, FileAttachment, /AF)', async () => {
+    const { doc, page } = await onePage();
+    await doc.attach(new TextEncoder().encode('contenu fictif'), 'piece.txt', { mimeType: 'text/plain' });
+    const fs = doc.context.register(doc.context.obj({ Type: 'Filespec', F: PDFString.of('note.txt') }));
+    addAnnot(doc, page, { Type: 'Annot', Subtype: 'FileAttachment', Rect: [0, 0, 20, 20], FS: fs, AP: { N: opaqueAppearance(doc, 20, 20) } });
+    addAnnot(doc, page, { Type: 'Annot', Subtype: 'FileAttachment', Rect: [30, 0, 50, 20], FS: fs });
+    const result = await watermarkPdf(await doc.save(), settings);
+    expect(result.attachmentsRemoved).toBeGreaterThanOrEqual(3);
+    const out = await PDFDocument.load(result.bytes);
+    expect(annotDicts(out)).toEqual([]);
+    const names = out.catalog.lookupMaybe(PDFName.of('Names'), PDFDict);
+    expect(names?.get(PDFName.of('EmbeddedFiles'))).toBeUndefined();
+    expect(out.catalog.get(PDFName.of('AF'))).toBeUndefined();
+    // Aucun objet de pièce jointe ne subsiste dans le fichier, même non référencé.
+    const leftovers = out.context.enumerateIndirectObjects().filter(([, obj]) => {
+      const dict = obj instanceof PDFDict ? obj : 'dict' in obj && obj.dict instanceof PDFDict ? obj.dict : null;
+      const type = dict?.get(PDFName.of('Type'));
+      return type === PDFName.of('EmbeddedFile') || type === PDFName.of('Filespec');
+    });
+    expect(leftovers).toEqual([]);
   });
 });

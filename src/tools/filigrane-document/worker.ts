@@ -1,17 +1,42 @@
 /// <reference lib="webworker" />
 import { serveJobs } from '../../lib/job-host';
 import { drawWatermark } from './draw';
-import { HEADER_BYTES, IMAGE_MIME, assertWithinBudget, detectKind, tooLargeMessage, outputFormat, readMetadata, type ImageFormat, type ImageMetadata, type WatermarkSettings } from './logic';
+import {
+  ANIMATED,
+  HEADER_BYTES,
+  IMAGE_MIME,
+  assertWithinBudget,
+  detectKind,
+  fitPixels,
+  isAnimated,
+  outputFormat,
+  readMetadata,
+  tooLargeMessage,
+  type ImageFormat,
+  type ImageMetadata,
+  type PixelBudget,
+  type WatermarkSettings,
+} from './logic';
 
 export interface Payload {
   file: File;
   settings: WatermarkSettings;
-  pixelBudget: number;
+  pixelBudget: PixelBudget;
 }
 
 export type Result =
-  | { kind: 'pdf'; blob: Blob; pages: number }
-  | { kind: 'image'; blob: Blob; format: ImageFormat; width: number; height: number; metadata: ImageMetadata; fallback: boolean };
+  | { kind: 'pdf'; blob: Blob; pages: number; attachmentsRemoved: number }
+  | {
+      kind: 'image';
+      blob: Blob;
+      format: ImageFormat;
+      width: number;
+      height: number;
+      /** Vrai si l'image a été réduite pour tenir dans la surface de canvas autorisée. */
+      reduced: boolean;
+      metadata: ImageMetadata;
+      fallback: boolean;
+    };
 
 export const ERRORS = {
   format: 'Format non pris en charge. Formats acceptés : PDF, JPG, PNG, WebP (HEIC si votre navigateur le lit).',
@@ -27,16 +52,32 @@ function decodeOriented(file: File): Promise<ImageBitmap> {
   return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
 }
 
-async function processPdf(bytes: Uint8Array, settings: WatermarkSettings): Promise<Result> {
+async function processPdf(file: File, settings: WatermarkSettings): Promise<Result> {
   // pdf-lib (environ 1 Mo) n'est chargé qu'au premier PDF.
   const { watermarkPdf } = await import('./pdf');
-  const out = await watermarkPdf(bytes, settings);
-  return { kind: 'pdf', blob: new Blob([out.bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pages: out.pages };
+  const out = await watermarkPdf(new Uint8Array(await file.arrayBuffer()), settings);
+  return {
+    kind: 'pdf',
+    blob: new Blob([out.bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }),
+    pages: out.pages,
+    attachmentsRemoved: out.attachmentsRemoved,
+  };
 }
 
-async function processImage(file: File, bytes: Uint8Array, kind: 'jpeg' | 'png' | 'webp' | 'heif', req: Payload): Promise<Result> {
+async function processImage(file: File, header: Uint8Array, kind: 'jpeg' | 'png' | 'webp' | 'heif', req: Payload): Promise<Result> {
   // Dimensions lues dans l'en-tête et refus avant décodage : une image géante ne doit pas faire tomber l'onglet.
-  assertWithinBudget(bytes.subarray(0, HEADER_BYTES), req.pixelBudget);
+  assertWithinBudget(header, req.pixelBudget.decode);
+  if (isAnimated(header)) throw new Error(ANIMATED);
+  // Métadonnées : l'EXIF d'un JPEG est en tête ; celles d'un PNG ou WebP peuvent être en fin de fichier.
+  // Les octets compressés sont lus puis libérés avant le décodage.
+  let metadata: ImageMetadata;
+  if (kind === 'jpeg' || kind === 'heif') metadata = readMetadata(header);
+  else {
+    const all = new Uint8Array(await file.arrayBuffer());
+    if (isAnimated(all)) throw new Error(ANIMATED);
+    metadata = readMetadata(all);
+  }
+
   let bitmap: ImageBitmap;
   try {
     // Orientation EXIF appliquée : la photo est enregistrée telle qu'elle s'affiche.
@@ -45,9 +86,10 @@ async function processImage(file: File, bytes: Uint8Array, kind: 'jpeg' | 'png' 
     throw new Error(kind === 'heif' ? ERRORS.heic : ERRORS.image);
   }
   try {
-    const { width, height } = bitmap;
     // Contrôle de secours si l'en-tête sous-estimait la taille réelle.
-    if (width * height > req.pixelBudget) throw new Error(tooLargeMessage(width, height));
+    if (bitmap.width * bitmap.height > req.pixelBudget.decode) throw new Error(tooLargeMessage(bitmap.width, bitmap.height));
+    // Canvas de sortie borné (limite de surface de Safari iOS) : l'image est réduite si besoin.
+    const { width, height } = fitPixels(bitmap.width, bitmap.height, req.pixelBudget.output);
     const format = outputFormat(kind) as ImageFormat;
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d');
@@ -57,24 +99,28 @@ async function processImage(file: File, bytes: Uint8Array, kind: 'jpeg' | 'png' 
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, width, height);
     }
-    ctx.drawImage(bitmap, 0, 0);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    const reduced = width !== bitmap.width || height !== bitmap.height;
+    bitmap.close();
     drawWatermark(ctx, width, height, req.settings);
     // Réencodage : les métadonnées (EXIF, GPS, XMP) de l'original ne sont pas recopiées.
     let blob = await canvas.convertToBlob({ type: IMAGE_MIME[format], quality: 0.92 });
     // Safari n'encode pas le WebP et renvoie un PNG à la place : le nom suit le format réel.
     const actual = (Object.entries(IMAGE_MIME).find(([, mime]) => mime === blob.type)?.[0] ?? 'png') as ImageFormat;
     if (blob.type !== IMAGE_MIME[actual]) blob = new Blob([blob], { type: IMAGE_MIME[actual] });
-    return { kind: 'image', blob, format: actual, width, height, metadata: readMetadata(bytes), fallback: actual !== format };
+    return { kind: 'image', blob, format: actual, width, height, reduced, metadata, fallback: actual !== format };
   } finally {
     bitmap.close();
   }
 }
 
 async function process(req: Payload): Promise<Result> {
-  const bytes = new Uint8Array(await req.file.arrayBuffer());
-  const kind = detectKind(bytes);
-  if (kind === 'pdf') return processPdf(bytes, req.settings);
-  if (kind) return processImage(req.file, bytes, kind, req);
+  // Seule la tranche d'en-tête est lue pour reconnaître le fichier et contrôler ses dimensions.
+  const header = new Uint8Array(await req.file.slice(0, HEADER_BYTES).arrayBuffer());
+  const kind = detectKind(header);
+  if (kind === 'pdf') return processPdf(req.file, req.settings);
+  if (kind) return processImage(req.file, header, kind, req);
   throw new Error(ERRORS.format);
 }
 

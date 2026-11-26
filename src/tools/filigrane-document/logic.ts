@@ -40,18 +40,34 @@ export function outputFormat(kind: InputKind): ImageFormat | 'pdf' {
   return kind === 'heif' ? 'jpeg' : kind;
 }
 
-/** `contrat.pdf` → `contrat-filigrane.pdf`. */
+/** `contrat.v2.pdf` → `contrat.v2-filigrane.pdf` ; un nom sans base devient `fichier.<ext>`. */
 export function outputName(name: string, format: ImageFormat | 'pdf'): string {
   const base = name.replace(/\.[^./\\]+$/, '');
-  return replaceExtension(base ? `${base}-filigrane` : '', EXTENSION[format]);
+  return base ? `${base}-filigrane.${EXTENSION[format]}` : replaceExtension('', EXTENSION[format]);
+}
+
+export interface PixelBudget {
+  /** Pixels décodés au plus (image d'origine), contrôlés dans l'en-tête avant tout décodage. */
+  decode: number;
+  /** Pixels du canvas de sortie au plus ; une image plus grande est réduite à cette surface. */
+  output: number;
 }
 
 /**
- * Plafond de pixels décodés, pour éviter que le navigateur ferme l'onglet faute de mémoire.
- * Même valeur que heic-en-jpg : les iPhone et iPad ont beaucoup moins de mémoire par onglet.
+ * Plafonds de pixels, pour éviter que le navigateur ferme l'onglet faute de mémoire. Pendant le traitement d'une
+ * image coexistent l'image décodée et le canvas de sortie (4 octets par pixel chacun) ; l'aperçu n'est jamais
+ * préparé en même temps. Sur iPhone et iPad : 25 Mpx décodés (100 Mo, photos 24 Mpx comprises) et canvas limité
+ * à 16 Mpx (64 Mo, sous la limite de surface de canvas de Safari iOS, 16 777 216 px), soit environ 164 Mo au plus.
  */
-export function pixelBudget(isAppleMobile: boolean): number {
-  return isAppleMobile ? 50_000_000 : 120_000_000;
+export function pixelBudget(isAppleMobile: boolean): PixelBudget {
+  return isAppleMobile ? { decode: 25_000_000, output: 16_000_000 } : { decode: 120_000_000, output: 120_000_000 };
+}
+
+/** Dimensions réduites proportionnellement pour tenir dans `maxPixels` (inchangées si elles y tiennent déjà). */
+export function fitPixels(width: number, height: number, maxPixels: number): { width: number; height: number } {
+  if (width * height <= maxPixels) return { width, height };
+  const scale = Math.sqrt(maxPixels / (width * height));
+  return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -202,6 +218,15 @@ export interface Box {
   height: number;
 }
 
+/** Intersection de deux boîtes (zone visible d'une page : CropBox ∩ MediaBox) ; null si elle est vide. */
+export function intersectBoxes(a: Box, b: Box): Box | null {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const top = Math.min(a.y + a.height, b.y + b.height);
+  return right > x && top > y ? { x, y, width: right - x, height: top - y } : null;
+}
+
 /** Rotation de page ramenée à 0, 90, 180 ou 270 (une valeur hors multiple de 90 est arrondie). */
 export function normalizeRotation(angle: number): 0 | 90 | 180 | 270 {
   const r = ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
@@ -270,12 +295,12 @@ export interface JpegSegment {
 }
 
 /** Segments d'en-tête d'un JPEG, jusqu'au début des données d'image (SOS). Renvoie null si le fichier n'est pas un JPEG valide. */
-export function jpegSegments(bytes: Uint8Array): JpegSegment[] | null {
+export function jpegSegments(bytes: Uint8Array, partial = false): JpegSegment[] | null {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const segments: JpegSegment[] = [];
   let i = 2;
   while (i + 4 <= bytes.length) {
-    if (bytes[i] !== 0xff) return null;
+    if (bytes[i] !== 0xff) return partial ? segments : null;
     const marker = bytes[i + 1]!;
     if (marker === 0xff) {
       i++; // octet de remplissage
@@ -283,7 +308,9 @@ export function jpegSegments(bytes: Uint8Array): JpegSegment[] | null {
     }
     if (marker === 0xda || marker === 0xd9) break; // début des données ou fin
     const length = (bytes[i + 2]! << 8) | bytes[i + 3]!;
-    if (length < 2 || i + 2 + length > bytes.length) return null;
+    // Avec `partial`, un en-tête tronqué (lecture d'une tranche du fichier) garde les segments complets déjà lus.
+    if (length < 2) return partial ? segments : null;
+    if (i + 2 + length > bytes.length) return partial ? segments : null;
     segments.push({ marker, offset: i, length: length + 2 });
     i += 2 + length;
   }
@@ -317,7 +344,7 @@ export function readMetadata(bytes: Uint8Array): ImageMetadata {
   const meta: ImageMetadata = { exif: false, xmp: false, other: false, gps: false };
   const kind = detectKind(bytes);
   if (kind === 'jpeg') {
-    for (const seg of jpegSegments(bytes) ?? []) {
+    for (const seg of jpegSegments(bytes, true) ?? []) {
       if (seg.marker === 0xe1 && segmentStartsWith(bytes, seg, EXIF_HEADER)) {
         meta.exif = true;
         const start = seg.offset + 4 + EXIF_HEADER.length;
@@ -446,7 +473,7 @@ export const HEADER_BYTES = 512 * 1024;
 
 /**
  * Largeur et hauteur déclarées dans l'en-tête d'un JPEG (SOF), PNG (IHDR), WebP (VP8, VP8L, VP8X)
- * ou HEIC (plus grande boîte `ispe`, l'image principale ; les vignettes sont plus petites).
+ * ou HEIC (propriété `ispe` de l’image principale, via `pitm` et `ipma`).
  * Renvoie null si l'en-tête est illisible : l'appelant refuse alors le fichier par prudence.
  */
 export function imageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
@@ -454,12 +481,22 @@ export function imageDimensions(bytes: Uint8Array): { width: number; height: num
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const valid = (width: number, height: number) => (width > 0 && height > 0 ? { width, height } : null);
   if (kind === 'jpeg') {
-    for (const seg of jpegSegments(bytes) ?? []) {
-      const m = seg.marker;
-      // SOF0 à SOF15, sauf DHT (C4), JPG (C8) et DAC (CC).
-      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc && seg.length >= 9) {
-        return valid(view.getUint16(seg.offset + 7), view.getUint16(seg.offset + 5));
+    // Parcours propre aux dimensions : on s'arrête au SOF, même si un segment suivant dépasse la tranche lue.
+    let i = 2;
+    while (i + 4 <= bytes.length && bytes[i] === 0xff) {
+      const m = bytes[i + 1]!;
+      if (m === 0xff) {
+        i++;
+        continue;
       }
+      if (m === 0xda || m === 0xd9) return null;
+      // SOF0 à SOF15, sauf DHT (C4), JPG (C8) et DAC (CC).
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+        return i + 9 <= bytes.length ? valid(view.getUint16(i + 7), view.getUint16(i + 5)) : null;
+      }
+      const length = view.getUint16(i + 2);
+      if (length < 2) return null;
+      i += 2 + length;
     }
     return null;
   }
@@ -485,20 +522,116 @@ export function imageDimensions(bytes: Uint8Array): { width: number; height: num
     }
     return null;
   }
-  if (kind === 'heif') {
-    let best: { width: number; height: number } | null = null;
-    for (let i = 4; i + 16 <= bytes.length; i++) {
-      // Boîte « ispe » : taille (4), type (4), version et drapeaux (4), largeur (4), hauteur (4).
-      if (bytes[i] !== 0x69 || ascii(bytes, i, 4) !== 'ispe') continue;
-      if (view.getUint32(i - 4) !== 20) continue;
-      const width = view.getUint32(i + 8);
-      const height = view.getUint32(i + 12);
-      if (width > 0 && height > 0 && (!best || width * height > best.width * best.height)) best = { width, height };
+  if (kind === 'heif') return heifDimensions(bytes);
+  return null;
+}
+
+interface IsoBox {
+  type: string;
+  /** Début du contenu (après l'en-tête de boîte). */
+  start: number;
+  end: number;
+}
+
+/** Boîtes ISO-BMFF contenues entre `start` et `end` ; s'arrête à la première boîte qui dépasse la tranche lue. */
+function isoBoxes(bytes: Uint8Array, start: number, end: number): IsoBox[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const boxes: IsoBox[] = [];
+  let i = start;
+  while (i + 8 <= end) {
+    let size = view.getUint32(i);
+    const type = ascii(bytes, i + 4, 4);
+    let header = 8;
+    if (size === 1) {
+      if (i + 16 > end) break;
+      size = Number(view.getBigUint64(i + 8));
+      header = 16;
+    } else if (size === 0) size = end - i;
+    if (size < header || i + size > end) break;
+    boxes.push({ type, start: i + header, end: i + size });
+    i += size;
+  }
+  return boxes;
+}
+
+/**
+ * Dimensions de l'image principale d'un HEIF : élément désigné par `pitm`, propriété `ispe` qui lui est associée
+ * par `ipma` dans `iprp`/`ipco`. La structure des boîtes est parcourue (aucune recherche d'octets).
+ */
+function heifDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const meta = isoBoxes(bytes, 0, bytes.length).find((b) => b.type === 'meta');
+  if (!meta) return null;
+  // `meta` est une FullBox : version et drapeaux (4 octets) avant les boîtes filles.
+  const children = isoBoxes(bytes, meta.start + 4, meta.end);
+  const pitm = children.find((b) => b.type === 'pitm');
+  const iprp = children.find((b) => b.type === 'iprp');
+  if (!pitm || !iprp || pitm.end - pitm.start < 6) return null;
+  const primary = bytes[pitm.start] === 0 ? view.getUint16(pitm.start + 4) : view.getUint32(pitm.start + 4);
+  const iprpChildren = isoBoxes(bytes, iprp.start, iprp.end);
+  const ipco = iprpChildren.find((b) => b.type === 'ipco');
+  if (!ipco) return null;
+  const properties = isoBoxes(bytes, ipco.start, ipco.end);
+  for (const ipma of iprpChildren.filter((b) => b.type === 'ipma')) {
+    const version = bytes[ipma.start]!;
+    const wideIndex = (bytes[ipma.start + 3]! & 1) === 1;
+    let i = ipma.start + 4;
+    if (i + 4 > ipma.end) return null;
+    const count = view.getUint32(i);
+    i += 4;
+    for (let e = 0; e < count; e++) {
+      if (i + (version < 1 ? 3 : 5) > ipma.end) return null;
+      const item = version < 1 ? view.getUint16(i) : view.getUint32(i);
+      i += version < 1 ? 2 : 4;
+      const n = bytes[i]!;
+      i += 1;
+      for (let a = 0; a < n; a++) {
+        if (i + (wideIndex ? 2 : 1) > ipma.end) return null;
+        const index = wideIndex ? view.getUint16(i) & 0x7fff : bytes[i]! & 0x7f;
+        i += wideIndex ? 2 : 1;
+        if (item !== primary || index === 0) continue;
+        const prop = properties[index - 1];
+        // `ispe` : FullBox (4 octets), largeur (4), hauteur (4).
+        if (prop?.type === 'ispe' && prop.end - prop.start >= 12) {
+          const width = view.getUint32(prop.start + 4);
+          const height = view.getUint32(prop.start + 8);
+          return width > 0 && height > 0 ? { width, height } : null;
+        }
+      }
     }
-    return best;
   }
   return null;
 }
+
+/**
+ * Image animée (PNG avec `acTL` avant les données, WebP avec l'indicateur d'animation ou un bloc `ANIM`) :
+ * le canvas n'en garderait que la première image.
+ */
+export function isAnimated(bytes: Uint8Array): boolean {
+  const kind = detectKind(bytes);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (kind === 'png') {
+    for (let i = 8; i + 8 <= bytes.length; ) {
+      const type = ascii(bytes, i + 4, 4);
+      if (type === 'acTL') return true;
+      if (type === 'IDAT' || type === 'IEND') return false;
+      i += 12 + view.getUint32(i);
+    }
+    return false;
+  }
+  if (kind === 'webp') {
+    if (bytes.length >= 21 && ascii(bytes, 12, 4) === 'VP8X' && (bytes[20]! & 0x02) !== 0) return true;
+    for (let i = 12; i + 8 <= bytes.length; ) {
+      const type = ascii(bytes, i, 4);
+      if (type === 'ANIM' || type === 'ANMF') return true;
+      const length = view.getUint32(i + 4, true);
+      i += 8 + length + (length % 2);
+    }
+  }
+  return false;
+}
+
+export const ANIMATED = 'Image animée non prise en charge : le filigrane ne garderait que la première image.';
 
 /** Message de refus d'une image trop grande pour la mémoire de l'appareil. */
 export function tooLargeMessage(width: number, height: number): string {

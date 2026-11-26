@@ -1,4 +1,4 @@
-import { HEADER_BYTES, assertWithinBudget, detectKind, type InputKind } from './logic';
+import { ANIMATED, HEADER_BYTES, assertWithinBudget, detectKind, isAnimated, type InputKind } from './logic';
 
 /** Plus grand côté de l'aperçu, en pixels. */
 const PREVIEW_SIDE = 900;
@@ -19,9 +19,17 @@ function scaledCanvas(width: number, height: number): { canvas: HTMLCanvasElemen
   return { canvas, ctx, scale };
 }
 
-function decodeOriented(file: File): Promise<ImageBitmap> {
-  // Orientation EXIF appliquée ; sans prise en charge de l'option `from-image`, nouvel essai sans option.
-  return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+/**
+ * Décodage réduit pour l'aperçu, orientation EXIF appliquée. Seule la largeur est imposée (proportions gardées
+ * quelle que soit l'orientation) : elle vaut la taille du petit côté ramené à PREVIEW_SIDE pour le grand côté.
+ * Sans prise en charge de ces options (anciens Safari), nouvel essai sans réduction puis sans option.
+ */
+function decodeForPreview(file: File, width: number, height: number): Promise<ImageBitmap> {
+  const long = Math.max(width, height);
+  const resize = long > PREVIEW_SIDE ? { resizeWidth: Math.max(1, Math.round((PREVIEW_SIDE * Math.min(width, height)) / long)), resizeQuality: 'medium' as const } : {};
+  return createImageBitmap(file, { imageOrientation: 'from-image', ...resize })
+    .catch(() => createImageBitmap(file, { imageOrientation: 'from-image' }))
+    .catch(() => createImageBitmap(file));
 }
 
 /** Damier sous une image PNG ou WebP : la transparence est conservée dans le fichier produit. */
@@ -37,10 +45,11 @@ function checkerboard(ctx: CanvasRenderingContext2D, width: number, height: numb
 
 async function imageBase(file: File, kind: Exclude<InputKind, 'pdf'>, header: Uint8Array, budget: number): Promise<HTMLCanvasElement> {
   // Même contrôle que le traitement, avant tout décodage : une image géante ne doit pas faire tomber l'onglet.
-  assertWithinBudget(header, budget);
+  const size = assertWithinBudget(header, budget);
+  if (isAnimated(header)) throw new Error(ANIMATED);
   let bitmap: ImageBitmap;
   try {
-    bitmap = await decodeOriented(file);
+    bitmap = await decodeForPreview(file, size.width, size.height);
   } catch {
     throw new Error(kind === 'heif' ? PREVIEW_ERRORS.heic : PREVIEW_ERRORS.unreadable);
   }
@@ -86,11 +95,18 @@ async function pdfBase(file: File): Promise<HTMLCanvasElement> {
   }
 }
 
+export interface PreviewBase {
+  canvas: HTMLCanvasElement;
+  kind: InputKind;
+  /** Vrai si la sortie garde la transparence (PNG, WebP) : l'aperçu est posé sur un damier. */
+  transparent: boolean;
+}
+
 /** Rendu sans filigrane du premier fichier (image ou première page d'un PDF), réduit pour l'aperçu. */
-export async function previewBase(file: File, budget: number): Promise<HTMLCanvasElement> {
+export async function previewBase(file: File, budget: number): Promise<PreviewBase> {
   const head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
   const kind = detectKind(head);
-  if (kind === 'pdf') return pdfBase(file);
-  if (kind) return imageBase(file, kind, head, budget);
+  if (kind === 'pdf') return { canvas: await pdfBase(file), kind, transparent: false };
+  if (kind) return { canvas: await imageBase(file, kind, head, budget), kind, transparent: kind === 'png' || kind === 'webp' };
   throw new Error(PREVIEW_ERRORS.format);
 }

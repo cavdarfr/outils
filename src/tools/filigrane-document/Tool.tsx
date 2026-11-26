@@ -15,6 +15,7 @@ import {
   type Density,
   type WatermarkSettings,
 } from './logic';
+import type { PreviewBase } from './preview';
 import type { Payload, Result } from './worker';
 import './tool.css';
 
@@ -33,7 +34,11 @@ const DENSITIES: Array<{ value: Density; label: string }> = [
 
 const createWorker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 
-type Preview = { status: 'none' } | { status: 'loading'; name: string } | { status: 'ready'; name: string; base: HTMLCanvasElement } | { status: 'error'; name: string; message: string };
+type Preview =
+  | { status: 'none' }
+  | { status: 'loading'; file: File }
+  | { status: 'ready'; file: File; base: PreviewBase }
+  | { status: 'error'; file: File; message: string };
 
 function looksLikePdf(file: File): boolean {
   return file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
@@ -58,31 +63,35 @@ export default function Tool() {
   // Date du jour côté navigateur (la page est construite à l'avance).
   useEffect(() => set('text', `Copie le ${frenchDate(new Date())}`), []);
 
-  // Aperçu : rendu du premier fichier, chargé une fois par fichier.
+  // Aperçu : rendu du premier fichier, chargé une fois par fichier, jamais pendant un traitement
+  // (mémoire : l'image décodée de l'aperçu ne s'ajoute pas à celles du worker).
   const first = selection[0];
+  const previewFile = preview.status === 'none' ? null : preview.file;
   useEffect(() => {
     if (!first) {
       setPreview({ status: 'none' });
       return;
     }
+    if (previewFile === first && preview.status !== 'loading') return;
+    setPreview({ status: 'loading', file: first });
+    if (jobs.busy) return; // repris à la fin du traitement
     let cancelled = false;
-    setPreview({ status: 'loading', name: first.name });
     import('./preview')
-      .then(({ previewBase }) => previewBase(first, pixelBudget(isAppleMobile())))
+      .then(({ previewBase }) => previewBase(first, pixelBudget(isAppleMobile()).decode))
       .then(
-        (base) => !cancelled && setPreview({ status: 'ready', name: first.name, base }),
-        (error: unknown) => !cancelled && setPreview({ status: 'error', name: first.name, message: error instanceof Error ? error.message : String(error) }),
+        (base) => !cancelled && setPreview({ status: 'ready', file: first, base }),
+        (error: unknown) => !cancelled && setPreview({ status: 'error', file: first, message: error instanceof Error ? error.message : String(error) }),
       );
     return () => {
       cancelled = true;
     };
-  }, [first]);
+  }, [first, jobs.busy]);
 
   // Filigrane redessiné sur l'aperçu à chaque réglage.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (preview.status !== 'ready' || !canvas) return;
-    const { base } = preview;
+    const base = preview.base.canvas;
     canvas.width = base.width;
     canvas.height = base.height;
     const ctx = canvas.getContext('2d');
@@ -96,7 +105,7 @@ export default function Tool() {
   const hasPdf = selection.some(looksLikePdf);
 
   function apply() {
-    if (selection.length === 0 || lines.length === 0 || jobs.busy) return;
+    if (selection.length === 0 || lines.length === 0 || jobs.busy || preview.status === 'loading') return;
     const budget = pixelBudget(isAppleMobile());
     const snapshot = { ...settings };
     jobs.clear();
@@ -105,9 +114,12 @@ export default function Tool() {
       (file) => ({ file, settings: snapshot, pixelBudget: budget }),
       (file, res) => {
         if (res.kind === 'pdf') {
-          return { blob: res.blob, name: outputName(file.name, 'pdf'), detail: `${res.pages} page${res.pages > 1 ? 's' : ''} · ${formatBytes(res.blob.size)}` };
+          const notes = [`${res.pages} page${res.pages > 1 ? 's' : ''}`, formatBytes(res.blob.size)];
+          if (res.attachmentsRemoved > 0) notes.push('pièces jointes retirées');
+          return { blob: res.blob, name: outputName(file.name, 'pdf'), detail: notes.join(' · ') };
         }
         const notes = [`${res.width} × ${res.height} px`, formatBytes(res.blob.size), metadataSummary(res.metadata)];
+        if (res.reduced) notes.push('réduite pour la mémoire de cet appareil');
         if (res.fallback) notes.push('enregistrée en PNG (WebP non pris en charge par ce navigateur)');
         return { blob: res.blob, name: outputName(file.name, res.format), detail: notes.join(' · ') };
       },
@@ -204,19 +216,25 @@ export default function Tool() {
 
         <figure class="filigrane-preview">
           {preview.status === 'none' && <p class="preview-empty">L’aperçu du premier fichier s’affichera ici.</p>}
-          {preview.status === 'loading' && <p class="preview-empty">Préparation de l’aperçu…</p>}
+          {preview.status === 'loading' && <p class="preview-empty">{jobs.busy ? 'Aperçu après le traitement en cours…' : 'Préparation de l’aperçu…'}</p>}
           {preview.status === 'error' && (
             <p class="preview-empty warning" role="alert">
               {preview.message}
             </p>
           )}
-          {preview.status === 'ready' && <canvas ref={canvasRef} role="img" aria-label={`Aperçu du filigrane sur ${preview.name}`} data-testid="preview" />}
-          {preview.status !== 'none' && <figcaption>Aperçu : {preview.name}{first && looksLikePdf(first) ? ' (première page)' : ''}{first && /\.(png|webp)$/i.test(first.name) ? ' · damier : zones transparentes conservées' : ''}</figcaption>}
+          {preview.status === 'ready' && <canvas ref={canvasRef} role="img" aria-label={`Aperçu du filigrane sur ${preview.file.name}`} data-testid="preview" />}
+          {preview.status !== 'none' && (
+            <figcaption>
+              Aperçu : {preview.file.name}
+              {preview.status === 'ready' && preview.base.kind === 'pdf' ? ' (première page)' : ''}
+              {preview.status === 'ready' && preview.base.transparent ? ' · damier : zones transparentes conservées' : ''}
+            </figcaption>
+          )}
         </figure>
       </div>
 
       <div class="apply">
-        <button type="button" class="button primary" onClick={apply} disabled={selection.length === 0 || lines.length === 0 || jobs.busy}>
+        <button type="button" class="button primary" onClick={apply} disabled={selection.length === 0 || lines.length === 0 || jobs.busy || preview.status === 'loading'}>
           {jobs.busy ? 'Traitement…' : `Appliquer le filigrane${selection.length > 0 ? ` (${selection.length} fichier${selection.length > 1 ? 's' : ''})` : ''}`}
         </button>
         <p class="hint">Les fichiers d’origine ne sont pas modifiés : vous téléchargez une copie avec filigrane.</p>

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   UNKNOWN_DIMENSIONS,
+  fitPixels,
+  intersectBoxes,
+  isAnimated,
+  pixelBudget,
   appearanceMatrix,
   assertWithinBudget,
   imageDimensions,
@@ -83,6 +87,8 @@ describe('noms et formats de sortie', () => {
     expect(outputName('scan.jpeg', 'jpeg')).toBe('scan-filigrane.jpg');
     expect(outputName('IMG_1.HEIC', 'jpeg')).toBe('IMG_1-filigrane.jpg');
     expect(outputName('.png', 'png')).toBe('fichier.png');
+    expect(outputName('contrat.v2.pdf', 'pdf')).toBe('contrat.v2-filigrane.pdf');
+    expect(outputName('sans-extension', 'png')).toBe('sans-extension-filigrane.png');
   });
 });
 
@@ -316,16 +322,82 @@ describe('imageDimensions', () => {
     expect(imageDimensions(riff('ABCD', new Array(10).fill(0)))).toBeNull();
   });
 
-  it('garde la plus grande boîte ispe d’un HEIC', () => {
-    const ispe = (w: number, h: number) => [0, 0, 0, 20, ...enc('ispe'), 0, 0, 0, 0, w >>> 24, (w >> 16) & 255, (w >> 8) & 255, w & 255, h >>> 24, (h >> 16) & 255, (h >> 8) & 255, h & 255];
-    const heic = new Uint8Array([0, 0, 0, 24, ...enc('ftypheic'), 0, 0, 0, 0, ...enc('mif1heic'), ...ispe(320, 240), ...ispe(4032, 3024)]);
-    expect(imageDimensions(heic)).toEqual({ width: 4032, height: 3024 });
+  const u32 = (n: number) => [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const box = (type: string, body: number[]) => [...u32(8 + body.length), ...enc(type), ...body];
+  const fullBox = (type: string, body: number[], version = 0, flags = 0) => box(type, [version, 0, 0, flags, ...body]);
+  const ispe = (w: number, h: number) => fullBox('ispe', [...u32(w), ...u32(h)]);
+  /** HEIC synthétique : vignette (élément 2, 320 × 240), image principale (élément 1, 4032 × 3024), faux ispe dans `free`. */
+  function heic(primary = 1): Uint8Array {
+    const ipco = box('ipco', [...ispe(320, 240), ...ispe(4032, 3024)]);
+    // ipma v0 : élément 1 → propriété 2, élément 2 → propriété 1 (index sur 7 bits).
+    const ipma = fullBox('ipma', [...u32(2), 0, 1, 1, 0x82, 0, 2, 1, 0x01]);
+    const meta = fullBox('meta', [...fullBox('pitm', [0, primary]), ...box('iprp', [...ipco, ...ipma])]);
+    const free = box('free', ispe(9000, 8000));
+    return new Uint8Array([...box('ftyp', [...enc('heic'), 0, 0, 0, 0, ...enc('mif1heic')]), ...free, ...meta]);
+  }
+
+  it('HEIC : ispe de l’élément principal (pitm, ipma), pas un faux ispe d’une boîte free', () => {
+    expect(imageDimensions(heic())).toEqual({ width: 4032, height: 3024 });
+    expect(imageDimensions(heic(2))).toEqual({ width: 320, height: 240 });
+    expect(imageDimensions(heic(3))).toBeNull();
     expect(imageDimensions(new Uint8Array([0, 0, 0, 24, ...enc('ftypheic'), 0, 0, 0, 0, ...enc('mif1heic')]))).toBeNull();
+  });
+
+  it('JPEG coupé après le SOF (tranche d’en-tête) : dimensions lues quand même', () => {
+    const full = jpeg(JFIF, sof, segment(0xe2, new Array(500).fill(7)));
+    const cut = full.subarray(0, full.length - 450);
+    expect(imageDimensions(cut)).toEqual({ width: 4000, height: 3000 });
   });
 
   it('refuse avant décodage une image au-delà du budget ou aux dimensions illisibles', () => {
     expect(assertWithinBudget(jpeg(JFIF, sof), 12_000_000)).toEqual({ width: 4000, height: 3000 });
     expect(() => assertWithinBudget(jpeg(JFIF, sof), 10_000_000)).toThrow('Image trop grande pour cet appareil (12 mégapixels)');
     expect(() => assertWithinBudget(jpeg(JFIF), 10_000_000)).toThrow(UNKNOWN_DIMENSIONS);
+  });
+});
+
+describe('zone visible d’une page', () => {
+  it('intersection CropBox ∩ MediaBox', () => {
+    expect(intersectBoxes({ x: 0, y: -260, width: 3000, height: 3000 }, { x: 0, y: 0, width: 100, height: 100 })).toEqual({ x: 0, y: 0, width: 100, height: 100 });
+    expect(intersectBoxes({ x: 20, y: 20, width: 50, height: 50 }, { x: 0, y: 0, width: 100, height: 100 })).toEqual({ x: 20, y: 20, width: 50, height: 50 });
+    expect(intersectBoxes({ x: 200, y: 0, width: 50, height: 50 }, { x: 0, y: 0, width: 100, height: 100 })).toBeNull();
+  });
+});
+
+describe('budget mémoire', () => {
+  it('borne les surfaces simultanées sur iPhone', () => {
+    const mobile = pixelBudget(true);
+    expect(mobile.output).toBeLessThanOrEqual(16_777_216);
+    // Image décodée + canvas de sortie, 4 octets par pixel : moins de 170 Mo.
+    expect((mobile.decode + mobile.output) * 4).toBeLessThan(170_000_000);
+    expect(pixelBudget(false).decode).toBe(120_000_000);
+  });
+
+  it('réduit proportionnellement pour tenir dans la surface', () => {
+    expect(fitPixels(4000, 3000, 16_000_000)).toEqual({ width: 4000, height: 3000 });
+    const r = fitPixels(5712, 4284, 16_000_000);
+    expect(r.width * r.height).toBeLessThanOrEqual(16_000_000);
+    expect(r.width / r.height).toBeCloseTo(5712 / 4284, 2);
+  });
+});
+
+describe('images animées', () => {
+  const chunk = (type: string, data: number[]) => {
+    const n = data.length;
+    return [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255, ...enc(type), ...data, 0, 0, 0, 0];
+  };
+  const sig = [0x89, ...enc('PNG\r\n\x1a\n')];
+
+  it('PNG animé (acTL avant IDAT)', () => {
+    expect(isAnimated(new Uint8Array([...sig, ...chunk('IHDR', new Array(13).fill(0)), ...chunk('acTL', new Array(8).fill(0)), ...chunk('IDAT', [1])]))).toBe(true);
+    expect(isAnimated(new Uint8Array([...sig, ...chunk('IHDR', new Array(13).fill(0)), ...chunk('IDAT', [1]), ...chunk('IEND', [])]))).toBe(false);
+  });
+
+  it('WebP animé (indicateur VP8X ou bloc ANIM)', () => {
+    const riff = (...chunks: number[][]) => new Uint8Array([...enc('RIFF'), 0, 0, 0, 0, ...enc('WEBP'), ...chunks.flat()]);
+    const c = (type: string, data: number[]) => [...enc(type), data.length, 0, 0, 0, ...data];
+    expect(isAnimated(riff(c('VP8X', [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0])))).toBe(true);
+    expect(isAnimated(riff(c('VP8X', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), c('ANIM', [0, 0, 0, 0, 0, 0])))).toBe(true);
+    expect(isAnimated(riff(c('VP8X', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), c('VP8 ', [0, 0])))).toBe(false);
   });
 });

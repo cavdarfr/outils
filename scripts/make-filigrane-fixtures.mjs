@@ -6,6 +6,7 @@
 // - fixtures/photo-exif-gps.jpg : 640 × 480, EXIF fictif (marque « Fictif », orientation 6 = tournée de 90°,
 //   position GPS 0° N 0° E, point fictif au large du golfe de Guinée) ;
 // - fixtures/corrompu.pdf : en-tête PDF suivi d'octets sans structure ;
+// - fixtures/exemple.webp : WebP sans perte de 1 × 1 pixel (pour le repli WebP → PNG de Safari) ;
 // - fixtures/formulaire-exemple.pdf : champ texte rempli, case cochée, annotation FreeText opaque et lien sans apparence.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -81,6 +82,11 @@ writeFileSync('fixtures/document-exemple.pdf', await doc.save({ useObjectStreams
   writeFileSync('fixtures/formulaire-exemple.pdf', await form.save({ useObjectStreams: false }));
 }
 
+// WebP minimal --------------------------------------------------------------
+
+// En-tête RIFF/WEBP + bloc VP8L d'un pixel ; aucune donnée d'origine extérieure.
+writeFileSync('fixtures/exemple.webp', Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64'));
+
 // PDF corrompu ----------------------------------------------------------
 
 const junk = Buffer.alloc(2048);
@@ -153,4 +159,4 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
-console.log('fixtures/document-exemple.pdf, formulaire-exemple.pdf, photo-exif-gps.jpg et corrompu.pdf générés');
+console.log('fixtures/document-exemple.pdf, formulaire-exemple.pdf, photo-exif-gps.jpg, exemple.webp et corrompu.pdf générés');

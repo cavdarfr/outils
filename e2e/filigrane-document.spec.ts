@@ -203,3 +203,28 @@ test('PNG transparent : aperçu sur damier, sortie transparente', async ({ page 
   }, [...png.bytes]);
   expect(alpha).toBe(0);
 });
+
+test('WebP : reste un WebP, ou PNG annoncé pour ce fichier si le navigateur ne sait pas l’encoder', async ({ page, browserName }) => {
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles('fixtures/exemple.webp');
+  await expect(page.getByTestId('preview')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('figcaption')).toContainText('damier');
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  const item = page.locator('.file').first();
+  await expect(item).toHaveAttribute('data-status', 'ok', { timeout: 30_000 });
+  const name = await item.locator('.file-name').textContent();
+  const detail = item.locator('.file-detail');
+  const png = name === 'exemple-filigrane.png';
+  if (png) await expect(detail).toContainText('enregistrée en PNG (WebP non pris en charge par ce navigateur)');
+  else {
+    expect(name).toBe('exemple-filigrane.webp');
+    await expect(detail).not.toContainText('enregistrée en PNG');
+  }
+  // Firefox sous Playwright n'émet pas d'événement de téléchargement pour un blob WebP : octets vérifiés ailleurs.
+  if (browserName !== 'firefox') {
+    const out = await download(page, 0);
+    expect(out.name).toBe(name);
+    if (png) expect([...out.bytes.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    else expect(Buffer.from(out.bytes.subarray(8, 12)).toString('latin1')).toBe('WEBP');
+  }
+});
