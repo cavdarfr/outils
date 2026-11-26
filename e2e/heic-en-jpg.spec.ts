@@ -94,4 +94,7 @@ test('libheif est servi sans modification', async ({ request }) => {
   expect(served.equals(original)).toBe(true);
   const license = await (await request.get(LIBHEIF_URL.replace('libheif-bundle.mjs', 'LICENSE.txt'))).text();
   expect(license).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+  const libheifLicense = await (await request.get(LIBHEIF_URL.replace('libheif-bundle.mjs', 'LICENSE-libheif.txt'))).text();
+  expect(libheifLicense).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+  expect(libheifLicense).toContain('GNU GENERAL PUBLIC LICENSE');
 });

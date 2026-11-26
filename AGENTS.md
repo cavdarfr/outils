@@ -30,7 +30,7 @@ Site statique de petits outils qui traitent les fichiers dans le navigateur. Rie
    - `e2e/<slug>.spec.ts` (chargement, accessibilité, aucune requête externe, et un `test.fixme` à écrire).
 2. Pour un outil « fichiers en entrée, fichiers en sortie », garder la structure du squelette : `Dropzone`, `ResultList`, `useFileJobs` et `serveJobs` gèrent la file un fichier à la fois, les plantages et délais du worker, les téléchargements et le ZIP. Le worker ne contient que le traitement ; les bibliothèques lourdes s'y chargent par `import()` dynamique.
 3. Écrire la logique et ses tests, puis le test e2e nominal avec une fixture synthétique dans `fixtures/` (générée par script, comme `scripts/make-fixtures.mjs`), `guardNetwork(...).assertClean()` et un cas d'erreur. Retirer le `test.fixme`.
-4. Lister les nouvelles bibliothèques dans `src/pages/licences.astro`. Une bibliothèque LGPL se sert sans passer par Vite, comme libheif (`scripts/copy-vendor.mjs`, `public/vendor/`).
+4. Lister les nouvelles bibliothèques dans `src/pages/licences.astro` et dans `scripts/third-party-notices.mjs`, qui réunit dans `/licences-tierces.txt` leurs textes de licence, ceux de leurs dépendances et ceux des composants qu'elles intègrent (un test vérifie que chaque dépendance de production y figure ; le reste se contrôle à la main dans `dist/`). Une bibliothèque LGPL se sert sans passer par Vite, comme libheif (`scripts/copy-vendor.mjs`, `public/vendor/`).
 5. Contrôler sur le simulateur iPhone (`xcrun simctl`) si l'outil traite des images ou des PDF.
 6. Passer `status: 'live'` et mettre à jour `docs/backlog.md`. L'accueil, le sitemap et le contrôle d'accessibilité de toutes les pages suivent seuls.
 
