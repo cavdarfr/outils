@@ -51,7 +51,12 @@ export interface PixelBudget {
   decode: number;
   /** Pixels du canvas de sortie au plus ; une image plus grande est réduite à cette surface. */
   output: number;
+  /** Côté le plus long accepté avant décodage, en pixels. */
+  maxSide: number;
 }
+
+/** Côté le plus long d'un canvas de sortie (limite courante des navigateurs) ; au-delà, l'image est réduite. */
+export const OUTPUT_MAX_SIDE = 16_384;
 
 /**
  * Plafonds de pixels, pour éviter que le navigateur ferme l'onglet faute de mémoire. Pendant le traitement d'une
@@ -60,13 +65,18 @@ export interface PixelBudget {
  * à 16 Mpx (64 Mo, sous la limite de surface de canvas de Safari iOS, 16 777 216 px), soit environ 164 Mo au plus.
  */
 export function pixelBudget(isAppleMobile: boolean): PixelBudget {
-  return isAppleMobile ? { decode: 25_000_000, output: 16_000_000 } : { decode: 120_000_000, output: 120_000_000 };
+  return isAppleMobile
+    ? { decode: 25_000_000, output: 16_000_000, maxSide: 16_384 }
+    : { decode: 120_000_000, output: 120_000_000, maxSide: 32_767 };
 }
 
-/** Dimensions réduites proportionnellement pour tenir dans `maxPixels` (inchangées si elles y tiennent déjà). */
-export function fitPixels(width: number, height: number, maxPixels: number): { width: number; height: number } {
-  if (width * height <= maxPixels) return { width, height };
-  const scale = Math.sqrt(maxPixels / (width * height));
+/**
+ * Dimensions réduites proportionnellement pour tenir dans `maxPixels` et dans `maxSide` de côté
+ * (inchangées si elles y tiennent déjà).
+ */
+export function fitPixels(width: number, height: number, maxPixels: number, maxSide = OUTPUT_MAX_SIDE): { width: number; height: number } {
+  if (width * height <= maxPixels && Math.max(width, height) <= maxSide) return { width, height };
+  const scale = Math.min(Math.sqrt(maxPixels / (width * height)), maxSide / Math.max(width, height));
   return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
 }
 
@@ -97,6 +107,8 @@ export const DENSITY_GAP: Record<Density, { along: number; across: number }> = {
 };
 
 export const LINE_HEIGHT = 1.2;
+/** Répétitions du texte au plus par page ou image (borne le calcul et la taille du PDF). */
+export const MAX_REPEATS = 2500;
 export const MAX_TEXT_LENGTH = 200;
 
 /** Lignes non vides du texte, espaces superflus retirés, en forme normalisée (accents composés). */
@@ -158,26 +170,63 @@ export interface MosaicInput {
 export function mosaic({ width, height, blockWidth, blockHeight, angle, density }: MosaicInput): Point[] {
   if (width <= 0 || height <= 0 || blockWidth <= 0 || blockHeight <= 0) return [];
   const gap = DENSITY_GAP[density];
-  const stepAlong = blockWidth * (1 + gap.along);
-  const stepAcross = blockHeight * (1 + gap.across);
+  let stepAlong = blockWidth * (1 + gap.along);
+  let stepAcross = blockHeight * (1 + gap.across);
   const rad = (angle * Math.PI) / 180;
   const dir = { x: Math.cos(rad), y: Math.sin(rad) };
   const perp = { x: -dir.y, y: dir.x };
   const cx = width / 2;
   const cy = height / 2;
   const radius = Math.hypot(blockWidth, blockHeight) / 2;
-  const reach = Math.hypot(width, height) / 2 + radius;
-  const nAlong = Math.ceil(reach / stepAlong) + 1;
-  const nAcross = Math.ceil(reach / stepAcross) + 1;
+  // Bornes de la surface élargie d'un bloc (un bloc qui la touche est gardé).
+  const left = -radius;
+  const right = width + radius;
+  const bottom = -radius;
+  const top = height + radius;
+  // Plafond : répétitions estimées par la surface ; au-delà, le pas grandit dans les deux directions
+  // (texte minuscule sur une très grande page).
+  const estimate = ((right - left) * (top - bottom)) / (stepAlong * stepAcross);
+  // Marge de 20 % pour les bouts de rangées : la troncature finale ne coupe alors jamais la page.
+  const target = MAX_REPEATS * 0.8;
+  if (estimate > target) {
+    const factor = Math.sqrt(estimate / target);
+    stepAlong *= factor;
+    stepAcross *= factor;
+  }
+  // Rangées bornées par la projection du rectangle sur l'axe perpendiculaire au texte.
+  const corners = [
+    [left - cx, bottom - cy],
+    [right - cx, bottom - cy],
+    [left - cx, top - cy],
+    [right - cx, top - cy],
+  ];
+  const across = corners.map(([x, y]) => x! * perp.x + y! * perp.y);
+  const jMin = Math.ceil(Math.min(...across) / stepAcross);
+  const jMax = Math.floor(Math.max(...across) / stepAcross);
   const points: Point[] = [];
-  for (let j = -nAcross; j <= nAcross; j++) {
+  for (let j = jMin; j <= jMax && points.length < MAX_REPEATS; j++) {
     const shift = Math.abs(j) % 2 === 1 ? 0.5 : 0;
-    for (let i = -nAlong; i <= nAlong; i++) {
+    const b = j * stepAcross;
+    // Segment de la rangée à l'intérieur du rectangle : intervalle de `a` pour x puis pour y.
+    let aLo = -Infinity;
+    let aHi = Infinity;
+    for (const [base, d, lo, hi] of [
+      [cx + b * perp.x, dir.x, left, right],
+      [cy + b * perp.y, dir.y, bottom, top],
+    ] as const) {
+      if (Math.abs(d) < 1e-12) {
+        if (base < lo || base > hi) aHi = -Infinity;
+        continue;
+      }
+      const t1 = (lo - base) / d;
+      const t2 = (hi - base) / d;
+      aLo = Math.max(aLo, Math.min(t1, t2));
+      aHi = Math.min(aHi, Math.max(t1, t2));
+    }
+    if (aLo > aHi) continue;
+    for (let i = Math.ceil(aLo / stepAlong - shift); i <= Math.floor(aHi / stepAlong - shift) && points.length < MAX_REPEATS; i++) {
       const a = (i + shift) * stepAlong;
-      const b = j * stepAcross;
-      const x = cx + a * dir.x + b * perp.x;
-      const y = cy + a * dir.y + b * perp.y;
-      if (x >= -radius && x <= width + radius && y >= -radius && y <= height + radius) points.push({ x, y });
+      points.push({ x: cx + a * dir.x + b * perp.x, y: cy + a * dir.y + b * perp.y });
     }
   }
   return points;
@@ -642,9 +691,93 @@ export function tooLargeMessage(width: number, height: number): string {
 export const UNKNOWN_DIMENSIONS = 'Dimensions de l’image illisibles : fichier endommagé ou variante non prise en charge.';
 
 /** Vérifie, avant décodage, que l'image tient dans le budget de pixels. Lève une erreur lisible sinon. */
-export function assertWithinBudget(header: Uint8Array, budget: number): { width: number; height: number } {
+export function assertWithinBudget(header: Uint8Array, budget: PixelBudget): { width: number; height: number } {
   const size = imageDimensions(header);
   if (!size) throw new Error(UNKNOWN_DIMENSIONS);
-  if (size.width * size.height > budget) throw new Error(tooLargeMessage(size.width, size.height));
+  if (size.width * size.height > budget.decode || Math.max(size.width, size.height) > budget.maxSide) {
+    throw new Error(tooLargeMessage(size.width, size.height));
+  }
   return size;
+}
+
+/* ------------------------------------------------------------------ */
+/* Parcours des blocs PNG et WebP par tranches                         */
+/* ------------------------------------------------------------------ */
+
+/** Lecture d'une tranche [start, end[ du fichier (File.slice dans le navigateur, sous-tableau dans les tests). */
+export type ByteReader = (start: number, end: number) => Promise<Uint8Array>;
+
+export interface ChunkScan {
+  metadata: ImageMetadata;
+  animated: boolean;
+  /** Canal alpha ou transparence déclarée (PNG type 4 ou 6, bloc tRNS ; WebP ALPH, VP8X ou VP8L avec alpha). */
+  transparent: boolean;
+}
+
+/** Taille lue au plus pour un bloc de métadonnées (EXIF) ; au-delà, seul le début est analysé. */
+const MAX_META_READ = 1024 * 1024;
+const MAX_CHUNKS = 200_000;
+
+/**
+ * Parcourt les blocs d'un PNG ou d'un WebP en ne lisant que leurs en-têtes, plus le contenu des blocs de
+ * métadonnées (EXIF borné à 1 Mio, début d'iTXt). Les données d'image (IDAT, VP8…) ne sont jamais lues :
+ * la mémoire utilisée ne dépend pas de la taille du fichier. Même parcours pour l'aperçu et le traitement.
+ */
+export async function scanImageChunks(kind: 'png' | 'webp', size: number, read: ByteReader): Promise<ChunkScan> {
+  const metadata: ImageMetadata = { exif: false, xmp: false, other: false, gps: false };
+  let animated = false;
+  let transparent = false;
+  const u32be = (b: Uint8Array, o: number) => ((b[o]! << 24) | (b[o + 1]! << 16) | (b[o + 2]! << 8) | b[o + 3]!) >>> 0;
+  const u32le = (b: Uint8Array, o: number) => (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
+  let count = 0;
+  if (kind === 'png') {
+    let seenData = false;
+    for (let offset = 8; offset + 8 <= size && count++ < MAX_CHUNKS; ) {
+      const head = await read(offset, offset + 8);
+      if (head.length < 8) break;
+      const length = u32be(head, 0);
+      const type = ascii(head, 4, 4);
+      const data = offset + 8;
+      if (type === 'IHDR') {
+        const ihdr = await read(data, data + 13);
+        if (ihdr[9] === 4 || ihdr[9] === 6) transparent = true;
+      } else if (type === 'tRNS') transparent = true;
+      else if (type === 'acTL' && !seenData) animated = true;
+      else if (type === 'IDAT') seenData = true;
+      else if (type === 'eXIf') {
+        metadata.exif = true;
+        if (tiffHasGps(await read(data, data + Math.min(length, MAX_META_READ)))) metadata.gps = true;
+      } else if (type === 'iTXt') {
+        if (ascii(await read(data, data + 17), 0, 17) === 'XML:com.adobe.xmp') metadata.xmp = true;
+        else metadata.other = true;
+      } else if (type === 'tEXt' || type === 'zTXt') metadata.other = true;
+      else if (type === 'IEND') break;
+      offset = data + length + 4;
+    }
+  } else {
+    for (let offset = 12; offset + 8 <= size && count++ < MAX_CHUNKS; ) {
+      const head = await read(offset, offset + 8);
+      if (head.length < 8) break;
+      const type = ascii(head, 0, 4);
+      const length = u32le(head, 4);
+      const data = offset + 8;
+      if (type === 'VP8X') {
+        const flags = (await read(data, data + 1))[0] ?? 0;
+        if (flags & 0x02) animated = true;
+        if (flags & 0x10) transparent = true;
+      } else if (type === 'ANIM' || type === 'ANMF') animated = true;
+      else if (type === 'ALPH') transparent = true;
+      else if (type === 'VP8L') {
+        const h = await read(data, data + 5);
+        if (h[0] === 0x2f && h.length >= 5 && ((u32le(h, 1) >>> 28) & 1) === 1) transparent = true;
+      } else if (type === 'EXIF') {
+        metadata.exif = true;
+        const block = await read(data, data + Math.min(length, MAX_META_READ));
+        const tiff = ascii(block, 0, 6) === 'Exif\0\0' ? block.subarray(6) : block;
+        if (tiffHasGps(tiff)) metadata.gps = true;
+      } else if (type === 'XMP ') metadata.xmp = true;
+      offset = data + length + (length % 2);
+    }
+  }
+  return { metadata, animated, transparent };
 }

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_REPEATS,
+  OUTPUT_MAX_SIDE,
+  scanImageChunks,
   UNKNOWN_DIMENSIONS,
   fitPixels,
   intersectBoxes,
@@ -350,9 +353,9 @@ describe('imageDimensions', () => {
   });
 
   it('refuse avant décodage une image au-delà du budget ou aux dimensions illisibles', () => {
-    expect(assertWithinBudget(jpeg(JFIF, sof), 12_000_000)).toEqual({ width: 4000, height: 3000 });
-    expect(() => assertWithinBudget(jpeg(JFIF, sof), 10_000_000)).toThrow('Image trop grande pour cet appareil (12 mégapixels)');
-    expect(() => assertWithinBudget(jpeg(JFIF), 10_000_000)).toThrow(UNKNOWN_DIMENSIONS);
+    expect(assertWithinBudget(jpeg(JFIF, sof), { decode: 12_000_000, output: 12_000_000, maxSide: 32_767 })).toEqual({ width: 4000, height: 3000 });
+    expect(() => assertWithinBudget(jpeg(JFIF, sof), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767 })).toThrow('Image trop grande pour cet appareil (12 mégapixels)');
+    expect(() => assertWithinBudget(jpeg(JFIF), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767 })).toThrow(UNKNOWN_DIMENSIONS);
   });
 });
 
@@ -399,5 +402,88 @@ describe('images animées', () => {
     expect(isAnimated(riff(c('VP8X', [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0])))).toBe(true);
     expect(isAnimated(riff(c('VP8X', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), c('ANIM', [0, 0, 0, 0, 0, 0])))).toBe(true);
     expect(isAnimated(riff(c('VP8X', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), c('VP8 ', [0, 0])))).toBe(false);
+  });
+});
+
+describe('contre-revue', () => {
+  it('mosaïque bornée : page 12 000 × 40, « I » minuscule, nombre de répétitions plafonné', () => {
+    const t = Date.now();
+    const points = mosaic({ width: 12000, height: 40, blockWidth: 0.2, blockHeight: 0.96, angle: 30, density: 'dense' });
+    expect(points.length).toBeLessThanOrEqual(2500);
+    expect(MAX_REPEATS).toBe(2500);
+    expect(points.length).toBeGreaterThan(0);
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  it('mosaïque bornée : la page reste couverte d’un bord à l’autre', () => {
+    const points = mosaic({ width: 12000, height: 40, blockWidth: 0.2, blockHeight: 0.96, angle: 30, density: 'dense' });
+    const xs = points.map((p) => p.x);
+    expect(Math.min(...xs)).toBeLessThan(500);
+    expect(Math.max(...xs)).toBeGreaterThan(11500);
+  });
+
+  it('côté plafonné avant décodage, même sous le budget de surface', () => {
+    // 40 000 × 100 = 4 Mpx, sous le budget, mais un côté hors limite des canvas.
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, ...enc('IHDR'), 0, 0, 0x9c, 0x40, 0, 0, 0, 100, 8, 6, 0, 0, 0]);
+    expect(() => assertWithinBudget(png, pixelBudget(false))).toThrow(/trop grande/);
+    expect(fitPixels(20000, 800, 16_000_000).width).toBeLessThanOrEqual(OUTPUT_MAX_SIDE);
+  });
+
+  describe('parcours des blocs par tranches', () => {
+    const chunk = (type: string, data: number[] | Uint8Array) => {
+      const n = data.length;
+      return [n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255, ...enc(type), ...data, 0, 0, 0, 0];
+    };
+    const ihdr = (colorType: number) => chunk('IHDR', [0, 0, 0, 10, 0, 0, 0, 10, 8, colorType, 0, 0, 0]);
+    const sig = [0x89, ...enc('PNG\r\n\x1a\n')];
+    const reader = (bytes: Uint8Array) => {
+      let reads = 0;
+      let bytesRead = 0;
+      const read = async (start: number, end: number) => {
+        reads++;
+        const out = bytes.subarray(start, Math.min(end, bytes.length));
+        bytesRead += out.length;
+        return out;
+      };
+      return { read, stats: () => ({ reads, bytesRead }) };
+    };
+
+    it('détecte acTL après un bloc auxiliaire de plus de 512 Kio, sans lire ce bloc', async () => {
+      const big = new Uint8Array(600 * 1024);
+      const png = new Uint8Array([...sig, ...ihdr(6), ...chunk('zzZz', big), ...chunk('acTL', new Array(8).fill(0)), ...chunk('IDAT', [1]), ...chunk('IEND', [])]);
+      const r = reader(png);
+      const scan = await scanImageChunks('png', png.length, r.read);
+      expect(scan.animated).toBe(true);
+      expect(r.stats().bytesRead).toBeLessThan(64 * 1024);
+    });
+
+    it('métadonnées PNG et WebP, IDAT non lus', async () => {
+      const idat = new Uint8Array(300 * 1024);
+      const png = new Uint8Array([...sig, ...ihdr(2), ...chunk('IDAT', idat), ...chunk('eXIf', tiff([0x8825])), ...chunk('IEND', [])]);
+      const r = reader(png);
+      expect(await scanImageChunks('png', png.length, r.read)).toMatchObject({ animated: false, transparent: false, metadata: { exif: true, gps: true } });
+      expect(r.stats().bytesRead).toBeLessThan(64 * 1024);
+    });
+
+    it('transparence réelle : alpha (type 6), tRNS, ou rien', async () => {
+      const scan = (bytes: number[]) => scanImageChunks('png', bytes.length, reader(new Uint8Array(bytes)).read);
+      expect((await scan([...sig, ...ihdr(6), ...chunk('IDAT', [1]), ...chunk('IEND', [])])).transparent).toBe(true);
+      expect((await scan([...sig, ...ihdr(2), ...chunk('tRNS', [0, 0, 0, 0, 0, 0]), ...chunk('IDAT', [1])])).transparent).toBe(true);
+      expect((await scan([...sig, ...ihdr(2), ...chunk('IDAT', [1]), ...chunk('IEND', [])])).transparent).toBe(false);
+    });
+
+    it('WebP : animation, alpha VP8X/VP8L, EXIF en fin de fichier', async () => {
+      const c = (type: string, data: number[]) => [...enc(type), data.length & 255, (data.length >> 8) & 255, 0, 0, ...data, ...(data.length % 2 ? [0] : [])];
+      const riff = (...chunks: number[][]) => new Uint8Array([...enc('RIFF'), 0, 0, 0, 0, ...enc('WEBP'), ...chunks.flat()]);
+      const scan = (b: Uint8Array) => scanImageChunks('webp', b.length, reader(b).read);
+      expect(await scan(riff(c('VP8X', [0x10, 0, 0, 0, 9, 0, 0, 9, 0, 0]), c('VP8 ', new Array(20).fill(0)), c('EXIF', tiff([0x8825]))))).toMatchObject({
+        animated: false, transparent: true, metadata: { exif: true, gps: true },
+      });
+      expect((await scan(riff(c('VP8X', [0x02, 0, 0, 0, 9, 0, 0, 9, 0, 0]))))).toMatchObject({ animated: true });
+      // VP8L : bit alpha_is_used (bit 28 après la signature).
+      expect((await scan(riff(c('VP8L', [0x2f, 0, 0, 0, 0x10, 0])))).transparent).toBe(true);
+      expect((await scan(riff(c('VP8L', [0x2f, 0, 0, 0, 0x00, 0])))).transparent).toBe(false);
+      expect((await scan(riff(c('VP8 ', new Array(20).fill(0))))).transparent).toBe(false);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { ANIMATED, HEADER_BYTES, assertWithinBudget, detectKind, isAnimated, type InputKind } from './logic';
+import { ANIMATED, HEADER_BYTES, assertWithinBudget, detectKind, scanImageChunks, tooLargeMessage, type InputKind, type PixelBudget } from './logic';
 
 /** Plus grand côté de l'aperçu, en pixels. */
 const PREVIEW_SIDE = 900;
@@ -43,10 +43,27 @@ function checkerboard(ctx: CanvasRenderingContext2D, width: number, height: numb
   }
 }
 
-async function imageBase(file: File, kind: Exclude<InputKind, 'pdf'>, header: Uint8Array, budget: number): Promise<HTMLCanvasElement> {
+function checkAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw new DOMException('Aperçu annulé', 'AbortError');
+}
+
+async function imageBase(
+  file: File,
+  kind: Exclude<InputKind, 'pdf'>,
+  header: Uint8Array,
+  budget: PixelBudget,
+  signal: AbortSignal,
+): Promise<{ canvas: HTMLCanvasElement; transparent: boolean }> {
   // Même contrôle que le traitement, avant tout décodage : une image géante ne doit pas faire tomber l'onglet.
   const size = assertWithinBudget(header, budget);
-  if (isAnimated(header)) throw new Error(ANIMATED);
+  let transparent = false;
+  if (kind === 'png' || kind === 'webp') {
+    // Même parcours par tranches que le traitement : animation et transparence réelle.
+    const scan = await scanImageChunks(kind, file.size, async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer()));
+    if (scan.animated) throw new Error(ANIMATED);
+    transparent = scan.transparent;
+  }
+  checkAborted(signal);
   let bitmap: ImageBitmap;
   try {
     bitmap = await decodeForPreview(file, size.width, size.height);
@@ -54,28 +71,37 @@ async function imageBase(file: File, kind: Exclude<InputKind, 'pdf'>, header: Ui
     throw new Error(kind === 'heif' ? PREVIEW_ERRORS.heic : PREVIEW_ERRORS.unreadable);
   }
   try {
+    checkAborted(signal);
+    // Contrôle des dimensions réelles (le repli sans réduction décode en pleine taille).
+    if (bitmap.width * bitmap.height > budget.decode || Math.max(bitmap.width, bitmap.height) > budget.maxSide) {
+      throw new Error(tooLargeMessage(bitmap.width, bitmap.height));
+    }
     const { canvas, ctx } = scaledCanvas(bitmap.width, bitmap.height);
     // Fond identique à la sortie : blanc pour un JPG (HEIC compris), damier là où la sortie reste transparente.
-    if (kind === 'png' || kind === 'webp') checkerboard(ctx, canvas.width, canvas.height);
+    if (transparent) checkerboard(ctx, canvas.width, canvas.height);
     else {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return canvas;
+    return { canvas, transparent };
   } finally {
     bitmap.close();
   }
 }
 
-async function pdfBase(file: File): Promise<HTMLCanvasElement> {
+async function pdfBase(file: File, signal: AbortSignal): Promise<HTMLCanvasElement> {
   // PDF.js (version « legacy », compatible avec les navigateurs moins récents) n'est chargé que pour un PDF.
   const [pdfjs, { default: workerUrl }] = await Promise.all([
     import('pdfjs-dist/legacy/build/pdf.mjs'),
     import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
   ]);
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  checkAborted(signal);
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), enableXfa: false });
+  // Annulation réelle : le chargement et le rendu de PDF.js (et son worker) sont arrêtés.
+  const stop = () => void task.destroy();
+  signal.addEventListener('abort', stop, { once: true });
   try {
     const doc = await task.promise.catch(() => {
       throw new Error(PREVIEW_ERRORS.unreadable);
@@ -91,6 +117,7 @@ async function pdfBase(file: File): Promise<HTMLCanvasElement> {
     await page.render({ canvas, canvasContext: ctx, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE }).promise;
     return canvas;
   } finally {
+    signal.removeEventListener('abort', stop);
     void task.destroy();
   }
 }
@@ -98,15 +125,16 @@ async function pdfBase(file: File): Promise<HTMLCanvasElement> {
 export interface PreviewBase {
   canvas: HTMLCanvasElement;
   kind: InputKind;
-  /** Vrai si la sortie garde la transparence (PNG, WebP) : l'aperçu est posé sur un damier. */
+  /** Vrai si l'image a réellement de la transparence (alpha, tRNS) : l'aperçu est posé sur un damier. */
   transparent: boolean;
 }
 
 /** Rendu sans filigrane du premier fichier (image ou première page d'un PDF), réduit pour l'aperçu. */
-export async function previewBase(file: File, budget: number): Promise<PreviewBase> {
+export async function previewBase(file: File, budget: PixelBudget, signal: AbortSignal): Promise<PreviewBase> {
   const head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
+  checkAborted(signal);
   const kind = detectKind(head);
-  if (kind === 'pdf') return { canvas: await pdfBase(file), kind, transparent: false };
-  if (kind) return { canvas: await imageBase(file, kind, head, budget), kind, transparent: kind === 'png' || kind === 'webp' };
+  if (kind === 'pdf') return { canvas: await pdfBase(file, signal), kind, transparent: false };
+  if (kind) return { ...(await imageBase(file, kind, head, budget, signal)), kind };
   throw new Error(PREVIEW_ERRORS.format);
 }

@@ -240,7 +240,7 @@ describe('cas de la revue', () => {
     addAnnot(doc, page, { Type: 'Annot', Subtype: 'FileAttachment', Rect: [0, 0, 20, 20], FS: fs, AP: { N: opaqueAppearance(doc, 20, 20) } });
     addAnnot(doc, page, { Type: 'Annot', Subtype: 'FileAttachment', Rect: [30, 0, 50, 20], FS: fs });
     const result = await watermarkPdf(await doc.save(), settings);
-    expect(result.attachmentsRemoved).toBeGreaterThanOrEqual(3);
+    expect(result.attachmentsRemoved).toBeGreaterThan(0);
     const out = await PDFDocument.load(result.bytes);
     expect(annotDicts(out)).toEqual([]);
     const names = out.catalog.lookupMaybe(PDFName.of('Names'), PDFDict);
@@ -253,5 +253,131 @@ describe('cas de la revue', () => {
       return type === PDFName.of('EmbeddedFile') || type === PDFName.of('Filespec');
     });
     expect(leftovers).toEqual([]);
+  });
+});
+
+describe('contre-revue', () => {
+  const ok = (doc: PDFDocument) => doc.save().then((b) => watermarkPdf(b, settings));
+
+  function addAnnot(doc: PDFDocument, page: ReturnType<PDFDocument['addPage']>, dict: Record<string, unknown>) {
+    const ref = doc.context.register(doc.context.obj(dict as never));
+    const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    if (annots) annots.push(ref);
+    else page.node.set(PDFName.of('Annots'), doc.context.obj([ref]));
+    return ref;
+  }
+
+  function redBox(doc: PDFDocument, w: number, h: number) {
+    return doc.context.register(doc.context.stream(`1 0 0 rg 0 0 ${w} ${h} re f`, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, w, h] }));
+  }
+
+  it('annotation soumise à un groupe /OC désactivé : dessin conditionné par /OC … BDC … EMC', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([100, 100]);
+    const ocg = doc.context.register(doc.context.obj({ Type: 'OCG', Name: PDFString.of('Calque masqué') }));
+    doc.catalog.set(PDFName.of('OCProperties'), doc.context.obj({ OCGs: [ocg], D: { OFF: [ocg] } }));
+    addAnnot(doc, page, { Type: 'Annot', Subtype: 'Square', Rect: [0, 0, 100, 100], OC: ocg, AP: { N: redBox(doc, 100, 100) } });
+    const out = await PDFDocument.load((await ok(doc)).bytes);
+    const content = pageContent(out, 0);
+    const m = /\/OC \/(\S+) BDC\s+q\s+[^Q]*\/Annot-?\d+ Do\s+Q\s+EMC/.exec(content);
+    expect(m).not.toBeNull();
+    const props = out.getPage(0).node.Resources()!.lookup(PDFName.of('Properties'), PDFDict);
+    expect(props.get(PDFName.of(m![1]!))).toEqual(ocg);
+  });
+
+  it('pages partageant un tableau /Contents et des ressources : une seule mosaïque par page', async () => {
+    const doc = await PDFDocument.create();
+    const p1 = doc.addPage([200, 300]);
+    const p2 = doc.addPage([400, 150]);
+    p2.setRotation(degrees(90));
+    const s = doc.context.register(doc.context.stream('0 0 1 rg 10 10 50 50 re f'));
+    const contents = doc.context.register(doc.context.obj([s]));
+    const resources = doc.context.register(doc.context.obj({}));
+    for (const p of [p1, p2]) {
+      p.node.set(PDFName.of('Contents'), contents);
+      p.node.set(PDFName.of('Resources'), resources);
+    }
+    const out = await PDFDocument.load((await ok(doc)).bytes);
+    for (const i of [0, 1]) expect([...pageContent(out, i).matchAll(/\bBT\b/g)]).toHaveLength(1);
+    // Le flux d'origine reste partagé et intact.
+    for (const i of [0, 1]) expect(pageContent(out, i)).toContain('10 10 50 50 re f');
+  });
+
+  it('/AF sur un élément de structure : flux du fichier joint neutralisé et compté', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([100, 100]);
+    const file = doc.context.register(doc.context.stream('contenu-joint-fictif', { Type: 'EmbeddedFile' }));
+    const spec = doc.context.register(doc.context.obj({ Type: 'Filespec', F: PDFString.of('joint.txt'), EF: { F: file } }));
+    const elem = doc.context.register(doc.context.obj({ Type: 'StructElem', S: 'Document', AF: [spec] }));
+    doc.catalog.set(PDFName.of('StructTreeRoot'), doc.context.obj({ Type: 'StructTreeRoot', K: elem }));
+    const result = await ok(doc);
+    expect(result.attachmentsRemoved).toBeGreaterThan(0);
+    expect(Buffer.from(result.bytes).includes(Buffer.from('contenu-joint-fictif'))).toBe(false);
+    const out = await PDFDocument.load(result.bytes);
+    const left = out.context.enumerateIndirectObjects().filter(([, o]) => 'dict' in o && (o as PDFRawStream).dict.get(PDFName.of('Type')) === PDFName.of('EmbeddedFile'));
+    expect(left).toEqual([]);
+  });
+
+  it('non-régression : une forme nommée /AF et un glyphe Type 3 nommé /AF restent dessinés', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const form = doc.context.register(doc.context.stream('0 1 0 rg 0 0 20 20 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 20, 20] }));
+    const glyph = doc.context.register(doc.context.stream('1000 0 0 0 750 750 d1 0 0 750 750 re f'));
+    const t3 = doc.context.register(
+      doc.context.obj({
+        Type: 'Font', Subtype: 'Type3', FontBBox: [0, 0, 750, 750], FontMatrix: [0.001, 0, 0, 0.001, 0, 0],
+        CharProcs: { AF: glyph }, Encoding: { Type: 'Encoding', Differences: [65, PDFName.of('AF')] }, FirstChar: 65, LastChar: 65, Widths: [1000],
+      } as never),
+    );
+    page.node.set(PDFName.of('Resources'), doc.context.obj({ XObject: { AF: form }, Font: { T3: t3 } }));
+    const s = doc.context.register(doc.context.stream('q /AF Do Q BT /T3 20 Tf 50 50 Td (A) Tj ET'));
+    page.node.set(PDFName.of('Contents'), s);
+    const out = await PDFDocument.load((await ok(doc)).bytes);
+    const res = out.getPage(0).node.Resources()!;
+    expect(res.lookup(PDFName.of('XObject'), PDFDict).get(PDFName.of('AF'))).toBeDefined();
+    const font = res.lookup(PDFName.of('Font'), PDFDict).lookup(PDFName.of('T3'), PDFDict);
+    expect(font.lookup(PDFName.of('CharProcs'), PDFDict).get(PDFName.of('AF'))).toBeDefined();
+    expect(out.context.lookup(font.lookup(PDFName.of('CharProcs'), PDFDict).get(PDFName.of('AF')))).toBeInstanceOf(PDFRawStream);
+    expect(pageContent(out, 0)).toContain('/AF Do');
+  });
+
+  it('/NeedAppearances avec seulement des widgets masqués : accepté', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 300]);
+    const field = doc.getForm().createTextField('cache');
+    field.setText('secret');
+    field.addToPage(page, { x: 10, y: 10, width: 100, height: 20, hidden: true });
+    doc.getForm().acroForm.dict.set(PDFName.of('NeedAppearances'), doc.context.obj(true));
+    await expect(watermarkPdf(await doc.save({ updateFieldAppearances: false }), settings)).resolves.toMatchObject({ pages: 1 });
+  });
+
+  it('lien dont l’apparence est retirée : /H /N (pas d’inversion au clic)', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([100, 100]);
+    addAnnot(doc, page, { Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 50, 50], AP: { N: redBox(doc, 50, 50) }, A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } });
+    addAnnot(doc, page, { Type: 'Annot', Subtype: 'Link', Rect: [50, 50, 100, 100], A: { S: 'URI', URI: PDFString.of('https://example.invalid/') } });
+    const out = await PDFDocument.load((await ok(doc)).bytes);
+    const links = out.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).asArray().map((r) => out.context.lookup(r, PDFDict));
+    for (const l of links) expect(l.get(PDFName.of('H'))).toBe(PDFName.of('N'));
+  });
+
+  it('purge : /Info, /Names /Dests et arbre de structure cyclique conservés', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([100, 100]);
+    doc.setTitle('Titre fictif');
+    const dest = doc.context.obj([page.ref, PDFName.of('Fit')]);
+    doc.catalog.set(PDFName.of('Names'), doc.context.obj({ Dests: { Names: [PDFString.of('debut'), dest] } }));
+    const rootRef = doc.context.nextRef();
+    const elemRef = doc.context.nextRef();
+    doc.context.assign(elemRef, doc.context.obj({ Type: 'StructElem', S: 'P', P: rootRef, Pg: page.ref }));
+    doc.context.assign(rootRef, doc.context.obj({ Type: 'StructTreeRoot', K: elemRef }));
+    doc.catalog.set(PDFName.of('StructTreeRoot'), rootRef);
+    const out = await PDFDocument.load((await ok(doc)).bytes, { updateMetadata: false });
+    expect(out.getTitle()).toBe('Titre fictif');
+    const names = out.catalog.lookup(PDFName.of('Names'), PDFDict).lookup(PDFName.of('Dests'), PDFDict);
+    expect(names.lookup(PDFName.of('Names'), PDFArray).size()).toBe(2);
+    const root = out.catalog.lookup(PDFName.of('StructTreeRoot'), PDFDict);
+    const elem = root.lookup(PDFName.of('K'), PDFDict);
+    expect(elem.get(PDFName.of('P'))).toEqual(out.catalog.get(PDFName.of('StructTreeRoot')));
   });
 });

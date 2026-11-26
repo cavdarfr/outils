@@ -75,16 +75,16 @@ export default function Tool() {
     if (previewFile === first && preview.status !== 'loading') return;
     setPreview({ status: 'loading', file: first });
     if (jobs.busy) return; // repris à la fin du traitement
-    let cancelled = false;
+    // Annulation réelle quand la sélection change : lectures et rendu PDF arrêtés, décodage non lancé.
+    const controller = new AbortController();
+    const { signal } = controller;
     import('./preview')
-      .then(({ previewBase }) => previewBase(first, pixelBudget(isAppleMobile()).decode))
+      .then(({ previewBase }) => previewBase(first, pixelBudget(isAppleMobile()), signal))
       .then(
-        (base) => !cancelled && setPreview({ status: 'ready', file: first, base }),
-        (error: unknown) => !cancelled && setPreview({ status: 'error', file: first, message: error instanceof Error ? error.message : String(error) }),
+        (base) => !signal.aborted && setPreview({ status: 'ready', file: first, base }),
+        (error: unknown) => !signal.aborted && setPreview({ status: 'error', file: first, message: error instanceof Error ? error.message : String(error) }),
       );
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [first, jobs.busy]);
 
   // Filigrane redessiné sur l'aperçu à chaque réglage.
@@ -223,11 +223,11 @@ export default function Tool() {
             </p>
           )}
           {preview.status === 'ready' && <canvas ref={canvasRef} role="img" aria-label={`Aperçu du filigrane sur ${preview.file.name}`} data-testid="preview" />}
-          {preview.status !== 'none' && (
+          {preview.status === 'ready' && (
             <figcaption>
               Aperçu : {preview.file.name}
-              {preview.status === 'ready' && preview.base.kind === 'pdf' ? ' (première page)' : ''}
-              {preview.status === 'ready' && preview.base.transparent ? ' · damier : zones transparentes conservées' : ''}
+              {preview.base.kind === 'pdf' ? ' (première page)' : ''}
+              {preview.base.transparent ? ' · damier : zones transparentes conservées' : ''}
             </figcaption>
           )}
         </figure>

@@ -8,9 +8,9 @@ import {
   assertWithinBudget,
   detectKind,
   fitPixels,
-  isAnimated,
   outputFormat,
   readMetadata,
+  scanImageChunks,
   tooLargeMessage,
   type ImageFormat,
   type ImageMetadata,
@@ -66,16 +66,15 @@ async function processPdf(file: File, settings: WatermarkSettings): Promise<Resu
 
 async function processImage(file: File, header: Uint8Array, kind: 'jpeg' | 'png' | 'webp' | 'heif', req: Payload): Promise<Result> {
   // Dimensions lues dans l'en-tête et refus avant décodage : une image géante ne doit pas faire tomber l'onglet.
-  assertWithinBudget(header, req.pixelBudget.decode);
-  if (isAnimated(header)) throw new Error(ANIMATED);
+  assertWithinBudget(header, req.pixelBudget);
   // Métadonnées : l'EXIF d'un JPEG est en tête ; celles d'un PNG ou WebP peuvent être en fin de fichier.
-  // Les octets compressés sont lus puis libérés avant le décodage.
+  // Leurs blocs sont parcourus par tranches, sans lire les données d'image (même parcours que l'aperçu).
   let metadata: ImageMetadata;
   if (kind === 'jpeg' || kind === 'heif') metadata = readMetadata(header);
   else {
-    const all = new Uint8Array(await file.arrayBuffer());
-    if (isAnimated(all)) throw new Error(ANIMATED);
-    metadata = readMetadata(all);
+    const scan = await scanImageChunks(kind, file.size, async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer()));
+    if (scan.animated) throw new Error(ANIMATED);
+    metadata = scan.metadata;
   }
 
   let bitmap: ImageBitmap;
@@ -87,7 +86,9 @@ async function processImage(file: File, header: Uint8Array, kind: 'jpeg' | 'png'
   }
   try {
     // Contrôle de secours si l'en-tête sous-estimait la taille réelle.
-    if (bitmap.width * bitmap.height > req.pixelBudget.decode) throw new Error(tooLargeMessage(bitmap.width, bitmap.height));
+    if (bitmap.width * bitmap.height > req.pixelBudget.decode || Math.max(bitmap.width, bitmap.height) > req.pixelBudget.maxSide) {
+      throw new Error(tooLargeMessage(bitmap.width, bitmap.height));
+    }
     // Canvas de sortie borné (limite de surface de Safari iOS) : l'image est réduite si besoin.
     const { width, height } = fitPixels(bitmap.width, bitmap.height, req.pixelBudget.output);
     const format = outputFormat(kind) as ImageFormat;
