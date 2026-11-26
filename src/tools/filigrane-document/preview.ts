@@ -19,10 +19,15 @@ function scaledCanvas(width: number, height: number): { canvas: HTMLCanvasElemen
   return { canvas, ctx, scale };
 }
 
+function decodeOriented(file: File): Promise<ImageBitmap> {
+  // Orientation EXIF appliquée ; sans prise en charge de l'option `from-image`, nouvel essai sans option.
+  return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+}
+
 async function imageBase(file: File, heif: boolean): Promise<HTMLCanvasElement> {
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    bitmap = await decodeOriented(file);
   } catch {
     throw new Error(heif ? PREVIEW_ERRORS.heic : PREVIEW_ERRORS.unreadable);
   }

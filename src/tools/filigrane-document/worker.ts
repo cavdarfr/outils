@@ -24,6 +24,14 @@ function tooLarge(width: number, height: number): string {
   return `Image trop grande pour cet appareil (${mp} mégapixels). Utilisez un ordinateur pour cette image.`;
 }
 
+/**
+ * Décode en appliquant l'orientation EXIF (comportement par défaut des navigateurs actuels).
+ * Un navigateur qui ne connaît pas l'option `from-image` la refuse : nouvel essai sans option.
+ */
+function decodeOriented(file: File): Promise<ImageBitmap> {
+  return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+}
+
 async function processPdf(bytes: Uint8Array, settings: WatermarkSettings): Promise<Result> {
   // pdf-lib (environ 1 Mo) n'est chargé qu'au premier PDF.
   const { watermarkPdf } = await import('./pdf');
@@ -35,7 +43,7 @@ async function processImage(file: File, bytes: Uint8Array, kind: 'jpeg' | 'png' 
   let bitmap: ImageBitmap;
   try {
     // Orientation EXIF appliquée : la photo est enregistrée telle qu'elle s'affiche.
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    bitmap = await decodeOriented(file);
   } catch {
     throw new Error(kind === 'heif' ? ERRORS.heic : ERRORS.image);
   }
