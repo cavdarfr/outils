@@ -357,7 +357,7 @@ test('ZIP en préparation puis changement du destinataire : aucun téléchargeme
   expect(downloads).toEqual([]);
 });
 
-test('aperçu PDF : une image de plus de 16 Mpx n’est pas décodée, l’aperçu reste utilisable', async ({ page }) => {
+test('aperçu PDF : image de 18 Mpx masquée et signalée sur iPhone, affichée ailleurs', async ({ page }, testInfo) => {
   const { PDFDocument, PDFName } = await import('@cantoo/pdf-lib');
   const w = 4500;
   const h = 4000;
@@ -376,8 +376,17 @@ test('aperçu PDF : une image de plus de 16 Mpx n’est pas décodée, l’aper�
   await page.getByTestId('file-input').setInputFiles({ name: 'grande-image.pdf', mimeType: 'application/pdf', buffer: bytes });
   const preview = page.getByTestId('preview');
   await expect(preview).toBeVisible({ timeout: 60_000 });
-  // L'image n'est pas rendue (fond blanc au centre) au lieu d'un décodage de 18 Mpx.
   const center = await preview.evaluate((c: HTMLCanvasElement) => [...c.getContext('2d')!.getImageData(c.width / 2, c.height / 2, 1, 1).data]);
-  expect(center[0]).toBeGreaterThan(200);
-  expect(center[1]).toBeGreaterThan(150);
+  const caption = page.locator('figcaption');
+  const mention = 'certaines images trop grandes ne sont pas montrées dans l’aperçu ; elles sont conservées dans le PDF produit';
+  if (testInfo.project.name === 'mobile-safari') {
+    // iPhone : limite de 16 Mpx, image non décodée (centre blanc) et mention dans la légende.
+    expect(center[1]).toBeGreaterThan(150);
+    await expect(caption).toContainText(mention);
+  } else {
+    // Ordinateur : limite de 64 Mpx, l'image rouge est affichée et rien n'est signalé.
+    expect(center[0]).toBeGreaterThan(150);
+    expect(center[1]).toBeLessThan(100);
+    await expect(caption).not.toContainText(mention);
+  }
 });

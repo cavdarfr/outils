@@ -55,6 +55,8 @@ export interface PixelBudget {
   maxSide: number;
   /** Taille de fichier acceptée au plus, contrôlée avant toute lecture (aperçu et traitement). */
   maxBytes: number;
+  /** Surface au plus d'une image décodée par PDF.js pour l'aperçu d'un PDF ; les plus grandes y sont omises. */
+  previewImage: number;
 }
 
 /** Côté le plus long d'un canvas de sortie (limite courante des navigateurs) ; au-delà, l'image est réduite. */
@@ -68,8 +70,8 @@ export const OUTPUT_MAX_SIDE = 16_384;
  */
 export function pixelBudget(isAppleMobile: boolean): PixelBudget {
   return isAppleMobile
-    ? { decode: 25_000_000, output: 16_000_000, maxSide: 16_384, maxBytes: 100 * 1024 * 1024 }
-    : { decode: 120_000_000, output: 120_000_000, maxSide: 32_767, maxBytes: 300 * 1024 * 1024 };
+    ? { decode: 25_000_000, output: 16_000_000, maxSide: 16_384, maxBytes: 100 * 1024 * 1024, previewImage: 16_000_000 }
+    : { decode: 120_000_000, output: 120_000_000, maxSide: 32_767, maxBytes: 300 * 1024 * 1024, previewImage: 64_000_000 };
 }
 
 /** Refuse un fichier plus gros que la limite de l'appareil, avant toute lecture. */

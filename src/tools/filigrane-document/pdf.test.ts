@@ -569,3 +569,18 @@ describe('revue finale d7d560f', () => {
     }
   });
 });
+
+describe('vérification 03bd567', () => {
+  it('bulle /Open true dont la note est sur un calque désactivé : acceptée', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([200, 200]);
+    const ocg = doc.context.register(doc.context.obj({ Type: 'OCG', Name: PDFString.of('Calque masqué') }));
+    doc.catalog.set(PDFName.of('OCProperties'), doc.context.obj({ OCGs: [ocg], D: { OFF: [ocg] } }));
+    const ap = doc.context.register(doc.context.stream('1 1 0 rg 0 0 20 20 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 20, 20] }));
+    const note = doc.context.nextRef();
+    const popup = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Popup', Rect: [30, 30, 180, 120], Parent: note, Open: true }));
+    doc.context.assign(note, doc.context.obj({ Type: 'Annot', Subtype: 'Text', Rect: [10, 10, 30, 30], Contents: PDFString.of('Note fictive'), Popup: popup, OC: ocg, AP: { N: ap } }));
+    page.node.set(PDFName.of('Annots'), doc.context.obj([note, popup]));
+    await expect(watermarkPdf(await doc.save(), settings)).resolves.toMatchObject({ pages: 1 });
+  });
+});

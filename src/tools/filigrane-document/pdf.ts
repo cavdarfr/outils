@@ -105,7 +105,8 @@ function flattenAnnotations(lib: Lib, doc: Doc, page: Page, rotation: number, bu
       const open = annot.lookupMaybe(PDFName.of('Open'), lib.PDFBool)?.asBoolean() ?? false;
       const parent = annot.lookupMaybe(PDFName.of('Parent'), PDFDict);
       const parentFlags = parent?.lookupMaybe(PDFName.of('F'), PDFNumber)?.asNumber() ?? 0;
-      if (open && parent && !(parentFlags & INVISIBLE_FLAGS)) throw new Error(PDF_ERRORS.openPopup);
+      const parentShown = parent && !(parentFlags & INVISIBLE_FLAGS) && !layerOff(lib, doc, parent.get(PDFName.of('OC')));
+      if (open && parentShown) throw new Error(PDF_ERRORS.openPopup);
       continue;
     }
     const flags = annot.lookupMaybe(PDFName.of('F'), PDFNumber)?.asNumber() ?? 0;
@@ -144,6 +145,22 @@ function flattenAnnotations(lib: Lib, doc: Doc, page: Page, rotation: number, bu
   if (ops.length > 0) pushOps(page, ops, budget);
   if (kept.length > 0) page.node.set(PDFName.of('Annots'), doc.context.obj(kept));
   else page.node.delete(PDFName.of('Annots'));
+}
+
+/**
+ * Calque désactivé dans la configuration par défaut (`/OCProperties /D`) : groupe `/OCG` listé dans `/OFF`, ou
+ * `/BaseState /OFF` sans figurer dans `/ON`. Les règles composées (`/OCMD`) sont considérées comme affichées.
+ */
+function layerOff(lib: Lib, doc: Doc, oc: PdfLib.PDFObject | undefined): boolean {
+  const { PDFName, PDFDict, PDFArray } = lib;
+  if (!oc) return false;
+  const group = doc.context.lookup(oc);
+  if (!(group instanceof PDFDict) || group.get(PDFName.of('Type')) !== PDFName.of('OCG')) return false;
+  const config = doc.catalog.lookupMaybe(PDFName.of('OCProperties'), PDFDict)?.lookupMaybe(PDFName.of('D'), PDFDict);
+  if (!config) return false;
+  const listed = (key: string) => (config.lookupMaybe(PDFName.of(key), PDFArray)?.asArray() ?? []).some((v) => doc.context.lookup(v) === group);
+  if (listed('OFF')) return true;
+  return config.get(PDFName.of('BaseState')) === PDFName.of('OFF') && !listed('ON');
 }
 
 /** Entrée de /Resources /Properties désignant le groupe ou la règle de contenu optionnel `oc` de l'annotation. */

@@ -1,8 +1,5 @@
 import { ANIMATED, HEADER_BYTES, assertInputSize, assertWithinBudget, detectKind, scanImageChunks, tooLargeMessage, type InputKind, type PixelBudget } from './logic';
 
-/** Surface maximale d'une image décodée par PDF.js pour l'aperçu. */
-const PREVIEW_MAX_IMAGE_PIXELS = 16_000_000;
-
 /** Plus grand côté de l'aperçu, en pixels. */
 const PREVIEW_SIDE = 900;
 
@@ -111,7 +108,7 @@ async function imageBase(
   }
 }
 
-async function pdfBase(file: File, signal: AbortSignal): Promise<HTMLCanvasElement> {
+async function pdfBase(file: File, budget: PixelBudget, signal: AbortSignal): Promise<{ canvas: HTMLCanvasElement; hiddenImages: boolean }> {
   // PDF.js (version « legacy », compatible avec les navigateurs moins récents) n'est chargé que pour un PDF.
   const [pdfjs, { default: workerUrl }] = await Promise.all([
     import('pdfjs-dist/legacy/build/pdf.mjs'),
@@ -122,8 +119,11 @@ async function pdfBase(file: File, signal: AbortSignal): Promise<HTMLCanvasEleme
   const data = new Uint8Array(await file.arrayBuffer());
   // Annulation pendant la lecture du fichier : PDF.js n'est pas lancé.
   checkAborted(signal);
-  // Images de plus de 16 Mpx non décodées (page affichée sans elles) et canvas internes bornés à 64 Mo.
-  const task = pdfjs.getDocument({ data, enableXfa: false, maxImageSize: PREVIEW_MAX_IMAGE_PIXELS, canvasMaxAreaInBytes: PREVIEW_MAX_IMAGE_PIXELS * 4 });
+  // Images trop grandes pour l'aperçu repérées avant le rendu (PDF.js les omet sans le signaler).
+  const hiddenImages = await firstPageHasImageOver(data, budget.previewImage);
+  checkAborted(signal);
+  // Images au-delà de la limite non décodées (16 Mpx sur iPhone et iPad, 64 Mpx ailleurs), canvas internes bornés.
+  const task = pdfjs.getDocument({ data, enableXfa: false, maxImageSize: budget.previewImage, canvasMaxAreaInBytes: budget.previewImage * 4 });
   // Annulation réelle : le chargement et le rendu de PDF.js (et son worker) sont arrêtés.
   const stop = () => void task.destroy();
   signal.addEventListener('abort', stop, { once: true });
@@ -140,15 +140,49 @@ async function pdfBase(file: File, signal: AbortSignal): Promise<HTMLCanvasEleme
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     // Annotations et champs dessinés sur la page, comme dans le PDF produit où ils sont aplatis.
     await page.render({ canvas, canvasContext: ctx, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE }).promise;
-    return canvas;
+    return { canvas, hiddenImages };
   } finally {
     signal.removeEventListener('abort', stop);
     void task.destroy();
   }
 }
 
+/**
+ * Vrai si la première page dessine une image (`/XObject /Image`, y compris dans des formes imbriquées) plus grande
+ * que `limit` pixels. Lecture par pdf-lib, sans décoder les images ; en cas d'échec, rien n'est signalé.
+ */
+async function firstPageHasImageOver(data: Uint8Array, limit: number): Promise<boolean> {
+  try {
+    const { PDFDocument, PDFName, PDFDict, PDFNumber, PDFRawStream } = await import('@cantoo/pdf-lib');
+    const doc = await PDFDocument.load(data, { ignoreEncryption: true, updateMetadata: false });
+    const seen = new Set<unknown>();
+    const visit = (resources: import('@cantoo/pdf-lib').PDFDict | undefined, depth: number): boolean => {
+      const xobjects = resources?.lookupMaybe(PDFName.of('XObject'), PDFDict);
+      for (const [, ref] of xobjects?.entries() ?? []) {
+        const obj = doc.context.lookup(ref);
+        if (!(obj instanceof PDFRawStream) || seen.has(obj)) continue;
+        seen.add(obj);
+        const subtype = obj.dict.get(PDFName.of('Subtype'));
+        if (subtype === PDFName.of('Image')) {
+          const w = obj.dict.lookupMaybe(PDFName.of('Width'), PDFNumber)?.asNumber() ?? 0;
+          const h = obj.dict.lookupMaybe(PDFName.of('Height'), PDFNumber)?.asNumber() ?? 0;
+          if (w * h > limit) return true;
+        } else if (subtype === PDFName.of('Form') && depth < 8) {
+          if (visit(obj.dict.lookupMaybe(PDFName.of('Resources'), PDFDict), depth + 1)) return true;
+        }
+      }
+      return false;
+    };
+    return visit(doc.getPage(0).node.Resources(), 0);
+  } catch {
+    return false;
+  }
+}
+
 export interface PreviewBase {
   canvas: HTMLCanvasElement;
+  /** Vrai si des images de la page, trop grandes pour l'aperçu, n'y sont pas montrées. */
+  hiddenImages?: boolean;
   kind: InputKind;
   /** Vrai si l'image a réellement de la transparence (alpha, tRNS) : l'aperçu est posé sur un damier. */
   transparent: boolean;
@@ -161,7 +195,7 @@ export async function previewBase(file: File, budget: PixelBudget, signal: Abort
   const head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
   checkAborted(signal);
   const kind = detectKind(head);
-  if (kind === 'pdf') return { canvas: await pdfBase(file, signal), kind, transparent: false };
+  if (kind === 'pdf') return { ...(await pdfBase(file, budget, signal)), kind, transparent: false };
   if (kind) return { ...(await imageBase(file, kind, head, budget, signal)), kind };
   throw new Error(PREVIEW_ERRORS.format);
 }

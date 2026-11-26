@@ -256,6 +256,7 @@ export default function Tool() {
               Aperçu : {preview.file.name}
               {preview.base.kind === 'pdf' ? ' (première page)' : ''}
               {preview.base.transparent ? ' · damier : zones transparentes conservées' : ''}
+              {preview.base.hiddenImages ? ' · certaines images trop grandes ne sont pas montrées dans l’aperçu ; elles sont conservées dans le PDF produit' : ''}
             </figcaption>
           )}
         </figure>

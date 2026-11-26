@@ -351,9 +351,9 @@ describe('imageDimensions', () => {
   });
 
   it('refuse avant décodage une image au-delà du budget ou aux dimensions illisibles', () => {
-    expect(assertWithinBudget(jpeg(JFIF, sof), { decode: 12_000_000, output: 12_000_000, maxSide: 32_767, maxBytes: 1e9 })).toEqual({ width: 4000, height: 3000 });
-    expect(() => assertWithinBudget(jpeg(JFIF, sof), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767, maxBytes: 1e9 })).toThrow('Image trop grande pour cet appareil (12 mégapixels)');
-    expect(() => assertWithinBudget(jpeg(JFIF), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767, maxBytes: 1e9 })).toThrow(UNKNOWN_DIMENSIONS);
+    expect(assertWithinBudget(jpeg(JFIF, sof), { decode: 12_000_000, output: 12_000_000, maxSide: 32_767, maxBytes: 1e9, previewImage: 1e7 })).toEqual({ width: 4000, height: 3000 });
+    expect(() => assertWithinBudget(jpeg(JFIF, sof), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767, maxBytes: 1e9, previewImage: 1e7 })).toThrow('Image trop grande pour cet appareil (12 mégapixels)');
+    expect(() => assertWithinBudget(jpeg(JFIF), { decode: 10_000_000, output: 10_000_000, maxSide: 32_767, maxBytes: 1e9, previewImage: 1e7 })).toThrow(UNKNOWN_DIMENSIONS);
   });
 });
 
