@@ -5,7 +5,7 @@ Plan complet : voir `PLAN.md` hors dépôt (revue du 2026-11-20). Statuts : idé
 | Outil | Phase | Statut |
 | --- | --- | --- |
 | HEIC/WebP/AVIF → JPG/PNG | 0 | en ligne |
-| Filigrane de document (lot, PDF multipages, suppression EXIF) | 1 | prévu |
+| Filigrane de document (lot, PDF multipages, suppression EXIF) | 1 | en ligne |
 | PDF : fusion, découpe, rotation, réordonnancement, suppression de pages | 1 | prévu |
 | Emoji animés Slack/Discord | 1 | prévu |
 | Supprimer les EXIF/GPS d'une photo (reprend la logique EXIF du filigrane, extraite dans `src/lib/` à ce 2e usage) | 1 | prévu |

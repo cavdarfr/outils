@@ -1,0 +1,33 @@
+---
+import ToolLayout from '../layouts/ToolLayout.astro';
+import Tool from '../tools/filigrane-document/Tool';
+---
+
+<ToolLayout slug="filigrane-document">
+  <Tool client:load />
+  <Fragment slot="help">
+    <h2>Comment ça marche</h2>
+    <ol>
+      <li>Déposez un ou plusieurs documents : PDF (toutes les pages), JPG, PNG ou WebP.</li>
+      <li>Écrivez le texte du filigrane, par exemple « Copie pour l’agence X, le 26/11/2026 – dossier de location », puis réglez l’opacité, la taille, l’angle, la couleur et la répétition en regardant l’aperçu.</li>
+      <li>Cliquez sur « Appliquer le filigrane » et téléchargez chaque fichier, ou tous d’un coup dans un ZIP. Un PDF reste un PDF, une image reste une image.</li>
+    </ol>
+    <h2>Questions fréquentes</h2>
+    <h3>Mes documents sont-ils envoyés sur un serveur ?</h3>
+    <p>Non. Le filigrane est ajouté dans votre navigateur, sur votre appareil. Le site est statique (sans serveur capable de recevoir un fichier) et sa politique de sécurité bloque les connexions vers d’autres domaines. Le code est public et vérifiable.</p>
+    <h3>À quoi sert un filigrane sur une copie de pièce d’identité ?</h3>
+    <p>À protéger vos propres documents quand vous les transmettez : une copie marquée « Copie pour l’agence X, le … » est plus difficile à réutiliser ailleurs (usurpation d’identité, dossier frauduleux). Indiquez le destinataire, la date et l’usage. Le filigrane s’ajoute par-dessus le document, sans en modifier le contenu.</p>
+    <h3>Mon document sera-t-il accepté avec un filigrane ?</h3>
+    <p>Cela dépend du destinataire : ce site ne garantit pas qu’une administration ou un organisme acceptera une copie filigranée. En cas de doute, demandez-lui avant l’envoi et gardez le filigrane lisible sans masquer les informations utiles.</p>
+    <h3>Le filigrane d’un PDF peut-il être retiré ?</h3>
+    <p>Le filigrane est ajouté au PDF comme du texte par-dessus chaque page : un logiciel d’édition de PDF peut le supprimer. Pour une protection plus forte, envoyez plutôt une image (photo ou capture de la page) filigranée : le texte fait alors partie des pixels.</p>
+    <h3>Les informations GPS de mes photos sont-elles conservées ?</h3>
+    <p>Non. L’image est redessinée puis enregistrée à nouveau : les métadonnées EXIF et XMP (position GPS, modèle d’appareil, date de prise de vue) disparaissent. L’orientation de la photo est appliquée avant. Le résultat indique ce qui a été retiré.</p>
+    <h3>Pourquoi certains caractères sont-ils refusés dans un PDF ?</h3>
+    <p>Le texte d’un filigrane PDF utilise la police standard Helvetica, qui contient les lettres accentuées françaises, « € », « Œ » et les guillemets, mais pas les émojis ni les alphabets non latins. Sur une image, tous les caractères affichables par votre appareil fonctionnent.</p>
+    <h3>Et les photos HEIC d’iPhone ?</h3>
+    <p>Safari les lit et le résultat est enregistré en JPG. Sur les autres navigateurs, convertissez-les d’abord avec <a href="/heic-en-jpg">l’outil HEIC en JPG</a>.</p>
+    <h3>Ça ne marche pas avec un PDF protégé ou une très grande image</h3>
+    <p>Un PDF protégé par mot de passe ou chiffré doit d’abord être enregistré sans protection. Les téléphones limitent la mémoire par onglet : sur iPhone et iPad, au-delà d’environ 50 mégapixels, utilisez un ordinateur.</p>
+  </Fragment>
+</ToolLayout>

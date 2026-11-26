@@ -1,0 +1,236 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import Dropzone from '../../components/Dropzone';
+import ResultList from '../../components/ResultList';
+import { formatBytes, isAppleMobile } from '../../lib/files';
+import { useFileJobs } from '../../lib/useFileJobs';
+import { drawWatermark } from './draw';
+import {
+  MAX_TEXT_LENGTH,
+  frenchDate,
+  metadataSummary,
+  outputName,
+  pixelBudget,
+  textLines,
+  unencodableChars,
+  type Density,
+  type WatermarkSettings,
+} from './logic';
+import type { Payload, Result } from './worker';
+import './tool.css';
+
+const COLORS = [
+  { value: '#808080', label: 'Gris', className: 'swatch-gris' },
+  { value: '#000000', label: 'Noir', className: 'swatch-noir' },
+  { value: '#c00000', label: 'Rouge', className: 'swatch-rouge' },
+  { value: '#1f4fbf', label: 'Bleu', className: 'swatch-bleu' },
+] as const;
+
+const DENSITIES: Array<{ value: Density; label: string }> = [
+  { value: 'espace', label: 'Espacée' },
+  { value: 'normal', label: 'Normale' },
+  { value: 'dense', label: 'Dense' },
+];
+
+const createWorker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+
+type Preview = { status: 'none' } | { status: 'loading'; name: string } | { status: 'ready'; name: string; base: HTMLCanvasElement } | { status: 'error'; name: string; message: string };
+
+function looksLikePdf(file: File): boolean {
+  return file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+}
+
+export default function Tool() {
+  const [settings, setSettings] = useState<WatermarkSettings>({
+    text: `Copie le ${frenchDate(new Date())}`,
+    opacity: 0.3,
+    sizePercent: 5,
+    angle: 30,
+    color: '#808080',
+    density: 'normal',
+  });
+  const [selection, setSelection] = useState<File[]>([]);
+  const [preview, setPreview] = useState<Preview>({ status: 'none' });
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const jobs = useFileJobs<Payload, Result>(createWorker);
+
+  const set = <K extends keyof WatermarkSettings>(key: K, value: WatermarkSettings[K]) => setSettings((s) => ({ ...s, [key]: value }));
+
+  // Date du jour côté navigateur (la page est construite à l'avance).
+  useEffect(() => set('text', `Copie le ${frenchDate(new Date())}`), []);
+
+  // Aperçu : rendu du premier fichier, chargé une fois par fichier.
+  const first = selection[0];
+  useEffect(() => {
+    if (!first) {
+      setPreview({ status: 'none' });
+      return;
+    }
+    let cancelled = false;
+    setPreview({ status: 'loading', name: first.name });
+    import('./preview')
+      .then(({ previewBase }) => previewBase(first))
+      .then(
+        (base) => !cancelled && setPreview({ status: 'ready', name: first.name, base }),
+        (error: unknown) => !cancelled && setPreview({ status: 'error', name: first.name, message: error instanceof Error ? error.message : String(error) }),
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [first]);
+
+  // Filigrane redessiné sur l'aperçu à chaque réglage.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (preview.status !== 'ready' || !canvas) return;
+    const { base } = preview;
+    canvas.width = base.width;
+    canvas.height = base.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(base, 0, 0);
+    drawWatermark(ctx, base.width, base.height, settings);
+  }, [preview, settings]);
+
+  const lines = textLines(settings.text);
+  const badChars = unencodableChars(settings.text);
+  const hasPdf = selection.some(looksLikePdf);
+
+  function apply() {
+    if (selection.length === 0 || lines.length === 0 || jobs.busy) return;
+    const budget = pixelBudget(isAppleMobile());
+    const snapshot = { ...settings };
+    jobs.clear();
+    jobs.process(
+      selection,
+      (file) => ({ file, settings: snapshot, pixelBudget: budget }),
+      (file, res) => {
+        if (res.kind === 'pdf') {
+          return { blob: res.blob, name: outputName(file.name, 'pdf'), detail: `${res.pages} page${res.pages > 1 ? 's' : ''} · ${formatBytes(res.blob.size)}` };
+        }
+        const notes = [`${res.width} × ${res.height} px`, formatBytes(res.blob.size), metadataSummary(res.metadata)];
+        if (res.fallback) notes.push('enregistrée en PNG (WebP non pris en charge par ce navigateur)');
+        return { blob: res.blob, name: outputName(file.name, res.format), detail: notes.join(' · ') };
+      },
+    );
+  }
+
+  return (
+    <div class="tool filigrane">
+      <Dropzone
+        onFiles={(files) => setSelection((s) => [...s, ...files])}
+        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.heic,.heif"
+        title="Déposez vos documents ici"
+        hint="ou touchez pour choisir · PDF, JPG, PNG, WebP"
+      />
+      <p class="hint">
+        Photo HEIC d’iPhone : si l’aperçu échoue, convertissez-la d’abord avec <a href="/heic-en-jpg">l’outil HEIC en JPG</a>.
+      </p>
+
+      {selection.length > 0 && (
+        <div class="selection">
+          <p>
+            <strong>
+              {selection.length} fichier{selection.length > 1 ? 's' : ''} sélectionné{selection.length > 1 ? 's' : ''}
+            </strong>{' '}
+            : {selection.map((f) => f.name).join(', ')}
+          </p>
+          <button type="button" class="button" onClick={() => setSelection([])} disabled={jobs.busy}>
+            Vider la sélection
+          </button>
+        </div>
+      )}
+
+      <div class="filigrane-layout">
+        <fieldset class="options filigrane-options">
+          <legend class="visually-hidden">Réglages du filigrane</legend>
+          <label class="option option-text">
+            <span class="option-label">Texte du filigrane</span>
+            <textarea
+              rows={3}
+              maxLength={MAX_TEXT_LENGTH}
+              value={settings.text}
+              aria-describedby="filigrane-text-hint"
+              onInput={(e) => set('text', (e.target as HTMLTextAreaElement).value)}
+            />
+          </label>
+          <p class="hint" id="filigrane-text-hint">
+            Exemple : « Copie pour l’agence X, le JJ/MM/AAAA – dossier de location ». Nommer le destinataire et l’usage limite la réutilisation de la copie. Retour à la ligne possible.
+          </p>
+          {badChars.length > 0 && (
+            <p class="warning" role="alert">
+              {hasPdf ? 'Ces caractères ne peuvent pas être écrits dans un PDF' : 'Ces caractères ne pourront pas être écrits dans un PDF'} : {badChars.join(' ')}
+            </p>
+          )}
+          <label class="option">
+            <span class="option-label">Opacité {Math.round(settings.opacity * 100)} %</span>
+            <input type="range" min={0.1} max={0.8} step={0.05} value={settings.opacity} onInput={(e) => set('opacity', Number((e.target as HTMLInputElement).value))} />
+          </label>
+          <label class="option">
+            <span class="option-label">Taille {String(settings.sizePercent).replace('.', ',')} %</span>
+            <input type="range" min={2} max={15} step={0.5} value={settings.sizePercent} onInput={(e) => set('sizePercent', Number((e.target as HTMLInputElement).value))} />
+          </label>
+          <label class="option">
+            <span class="option-label">Angle {settings.angle}°</span>
+            <input type="range" min={-90} max={90} step={5} value={settings.angle} onInput={(e) => set('angle', Number((e.target as HTMLInputElement).value))} />
+          </label>
+          <div class="option">
+            <span class="option-label" id="filigrane-color-label">
+              Couleur
+            </span>
+            <div class="segmented" role="radiogroup" aria-labelledby="filigrane-color-label">
+              {COLORS.map((c) => (
+                <label key={c.value} class={settings.color === c.value ? 'active' : ''}>
+                  <input type="radio" name="filigrane-color" value={c.value} checked={settings.color === c.value} onChange={() => set('color', c.value)} />
+                  <span class={`swatch ${c.className}`} aria-hidden="true" />
+                  {c.label}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div class="option">
+            <span class="option-label" id="filigrane-density-label">
+              Répétition
+            </span>
+            <div class="segmented" role="radiogroup" aria-labelledby="filigrane-density-label">
+              {DENSITIES.map((d) => (
+                <label key={d.value} class={settings.density === d.value ? 'active' : ''}>
+                  <input type="radio" name="filigrane-density" value={d.value} checked={settings.density === d.value} onChange={() => set('density', d.value)} />
+                  {d.label}
+                </label>
+              ))}
+            </div>
+          </div>
+        </fieldset>
+
+        <figure class="filigrane-preview">
+          {preview.status === 'none' && <p class="preview-empty">L’aperçu du premier fichier s’affichera ici.</p>}
+          {preview.status === 'loading' && <p class="preview-empty">Préparation de l’aperçu…</p>}
+          {preview.status === 'error' && (
+            <p class="preview-empty warning" role="alert">
+              {preview.message}
+            </p>
+          )}
+          {preview.status === 'ready' && <canvas ref={canvasRef} role="img" aria-label={`Aperçu du filigrane sur ${preview.name}`} data-testid="preview" />}
+          {preview.status !== 'none' && <figcaption>Aperçu : {preview.name}{first && looksLikePdf(first) ? ' (première page)' : ''}</figcaption>}
+        </figure>
+      </div>
+
+      <div class="apply">
+        <button type="button" class="button primary" onClick={apply} disabled={selection.length === 0 || lines.length === 0 || jobs.busy}>
+          {jobs.busy ? 'Traitement…' : `Appliquer le filigrane${selection.length > 0 ? ` (${selection.length} fichier${selection.length > 1 ? 's' : ''})` : ''}`}
+        </button>
+        <p class="hint">Les fichiers d’origine ne sont pas modifiés : vous téléchargez une copie avec filigrane.</p>
+      </div>
+
+      <ResultList
+        items={jobs.items}
+        doneCount={jobs.doneCount}
+        busy={jobs.busy}
+        zipping={jobs.zipping}
+        onDownloadAll={() => jobs.downloadAll('documents-filigrane.zip')}
+        onClear={jobs.clear}
+        doneLabel="traités"
+      />
+    </div>
+  );
+}

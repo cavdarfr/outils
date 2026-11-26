@@ -1,0 +1,140 @@
+import { readFile } from 'node:fs/promises';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { readMetadata } from '../src/tools/filigrane-document/logic';
+import { gotoTool, guardNetwork, recordCspViolations } from './helpers';
+
+const PDF = 'fixtures/document-exemple.pdf';
+const JPG = 'fixtures/photo-exif-gps.jpg';
+const PNG = 'fixtures/exemple.png';
+const CORRUPT = 'fixtures/corrompu.pdf';
+const TEXT = 'Copie pour l’agence Exemple\nle 26/11/2026 – dossier';
+
+test.beforeEach(async ({ page }) => {
+  await recordCspViolations(page);
+});
+
+/** Texte et pages d'un PDF, lus par PDF.js côté Node. */
+async function readPdf(bytes: Uint8Array) {
+  const task = getDocument({ data: bytes });
+  const doc = await task.promise;
+  const pages: Array<{ text: string; rotate: number }> = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const content = await page.getTextContent();
+    pages.push({ text: content.items.map((it) => ('str' in it ? it.str : '')).join(' '), rotate: page.rotate });
+  }
+  await task.destroy();
+  return pages;
+}
+
+async function download(page: Page, index: number) {
+  const item = page.locator('.file').nth(index);
+  const [dl] = await Promise.all([page.waitForEvent('download'), item.getByRole('link', { name: 'Télécharger' }).click()]);
+  return { name: dl.suggestedFilename(), bytes: new Uint8Array(await readFile(await dl.path())) };
+}
+
+test('la page se charge, accessible, sans requête externe', async ({ page, baseURL }) => {
+  const guard = guardNetwork(page, baseURL!);
+  await gotoTool(page, '/filigrane-document');
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  await guard.assertClean();
+});
+
+test('lot PDF + photo : filigrane sur chaque page, métadonnées de la photo supprimées', async ({ page, baseURL }) => {
+  const guard = guardNetwork(page, baseURL!);
+  await gotoTool(page, '/filigrane-document');
+  await page.getByLabel('Texte du filigrane').fill(TEXT);
+  await page.getByTestId('file-input').setInputFiles([PDF, JPG]);
+
+  // Aperçu de la première page du PDF.
+  await expect(page.getByTestId('preview')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('figcaption')).toContainText('document-exemple.pdf (première page)');
+
+  await page.getByRole('button', { name: /Appliquer le filigrane \(2 fichiers\)/ }).click();
+  await expect(page.locator('.file[data-status="ok"]')).toHaveCount(2, { timeout: 60_000 });
+
+  const pdf = await download(page, 0);
+  expect(pdf.name).toBe('document-exemple-filigrane.pdf');
+  await expect(page.locator('.file').nth(0).locator('.file-detail')).toContainText('3 pages');
+  const pages = await readPdf(pdf.bytes);
+  expect(pages.map((p) => p.rotate)).toEqual([0, 90, 0]);
+  for (const p of pages) {
+    expect(p.text).toContain('Copie pour l’agence Exemple');
+    expect(p.text).toContain('le 26/11/2026 – dossier');
+    // Le contenu d'origine est conservé.
+    expect(p.text).toContain('Document d’exemple synthétique');
+  }
+
+  const jpg = await download(page, 1);
+  expect(jpg.name).toBe('photo-exif-gps-filigrane.jpg');
+  expect([...jpg.bytes.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
+  const detail = page.locator('.file').nth(1).locator('.file-detail');
+  // Orientation EXIF 6 appliquée : 640 × 480 devient 480 × 640.
+  await expect(detail).toContainText('480 × 640 px');
+  await expect(detail).toContainText('métadonnées supprimées, dont position GPS');
+  // Le fichier produit ne contient plus de GPS ni l'EXIF d'origine (Safari peut ajouter un petit EXIF technique sans GPS).
+  const meta = readMetadata(jpg.bytes);
+  expect(meta.gps).toBe(false);
+  expect(meta.xmp).toBe(false);
+  expect(Buffer.from(jpg.bytes).includes(Buffer.from('Fictif'))).toBe(false);
+  expect(Buffer.from(jpg.bytes).includes(Buffer.from('Appareil de test'))).toBe(false);
+
+  const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Tout télécharger (ZIP)' }).click()]);
+  expect(zip.suggestedFilename()).toBe('documents-filigrane.zip');
+
+  await guard.assertClean();
+});
+
+test('image PNG : reste un PNG, aperçu mis à jour par les réglages au clavier', async ({ page, baseURL }) => {
+  const guard = guardNetwork(page, baseURL!);
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles(PNG);
+  const preview = page.getByTestId('preview');
+  await expect(preview).toBeVisible({ timeout: 30_000 });
+  const before = await preview.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+
+  // Réglages au clavier : flèches sur les curseurs et les groupes de boutons radio.
+  const angle = page.getByLabel(/^Angle/);
+  await angle.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByText('Angle 35°')).toBeVisible();
+  await page.getByRole('radio', { name: 'Gris' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('radio', { name: 'Noir' })).toBeChecked();
+  await expect.poll(() => preview.evaluate((c: HTMLCanvasElement) => c.toDataURL())).not.toBe(before);
+
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).focus();
+  await page.keyboard.press('Enter');
+  const item = page.locator('.file').first();
+  await expect(item).toHaveAttribute('data-status', 'ok', { timeout: 30_000 });
+  const png = await download(page, 0);
+  expect(png.name).toBe('exemple-filigrane.png');
+  expect([...png.bytes.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  await guard.assertClean();
+});
+
+test('signale un PDF endommagé et un fichier non pris en charge', async ({ page }) => {
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles(CORRUPT);
+  await page.getByTestId('file-input').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('bonjour') });
+  await expect(page.locator('.filigrane-preview [role="alert"]')).toContainText('Aperçu impossible', { timeout: 30_000 });
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  await expect(page.locator('.file').nth(0)).toHaveAttribute('data-status', 'erreur', { timeout: 30_000 });
+  await expect(page.locator('.file').nth(0).locator('.file-detail')).toContainText('PDF illisible ou endommagé');
+  await expect(page.locator('.file').nth(1)).toHaveAttribute('data-status', 'erreur');
+  await expect(page.locator('.file').nth(1).locator('.file-detail')).toContainText('Format non pris en charge');
+});
+
+test('caractère impossible à écrire dans un PDF : avertissement et erreur claire', async ({ page }) => {
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles(PDF);
+  await page.getByLabel('Texte du filigrane').fill('Copie 😀');
+  await expect(page.locator('.filigrane-options [role="alert"]')).toContainText('😀');
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  const item = page.locator('.file').first();
+  await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 30_000 });
+  await expect(item.locator('.file-detail')).toContainText('impossible à écrire dans un PDF');
+});

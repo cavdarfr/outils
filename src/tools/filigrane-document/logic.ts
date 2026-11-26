@@ -1,0 +1,400 @@
+// Fonctions pures de l'outil (sans DOM ni worker), testées dans logic.test.ts.
+import { replaceExtension } from '../../lib/files';
+
+/* ------------------------------------------------------------------ */
+/* Type de fichier                                                     */
+/* ------------------------------------------------------------------ */
+
+export type InputKind = 'pdf' | 'jpeg' | 'png' | 'webp' | 'heif';
+
+/** Marques ISO-BMFF des fichiers HEIF/HEIC (copie de heic-en-jpg, à extraire dans src/lib/ au prochain usage). */
+const HEIF_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1']);
+
+function ascii(bytes: Uint8Array, start: number, length: number): string {
+  return String.fromCharCode(...bytes.subarray(start, start + length));
+}
+
+/** Reconnaît le type d'un fichier par sa signature, sans se fier à l'extension. */
+export function detectKind(bytes: Uint8Array): InputKind | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpeg';
+  if (bytes.length >= 8 && ascii(bytes, 0, 8) === '\x89PNG\r\n\x1a\n') return 'png';
+  if (bytes.length >= 12 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') return 'webp';
+  // La norme tolère des octets avant l'en-tête %PDF- (dans les 1024 premiers).
+  if (ascii(bytes, 0, Math.min(bytes.length, 1024)).includes('%PDF-')) return 'pdf';
+  if (bytes.length >= 16 && ascii(bytes, 4, 4) === 'ftyp') {
+    const boxSize = ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0;
+    const end = Math.min(boxSize > 0 ? boxSize : 16, bytes.length);
+    if (HEIF_BRANDS.has(ascii(bytes, 8, 4))) return 'heif';
+    for (let i = 16; i + 4 <= end; i += 4) if (HEIF_BRANDS.has(ascii(bytes, i, 4))) return 'heif';
+  }
+  return null;
+}
+
+export type ImageFormat = 'jpeg' | 'png' | 'webp';
+
+export const IMAGE_MIME: Record<ImageFormat, string> = { jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const EXTENSION: Record<ImageFormat | 'pdf', string> = { jpeg: 'jpg', png: 'png', webp: 'webp', pdf: 'pdf' };
+
+/** Format d'enregistrement : celui de l'entrée ; un HEIC (non encodable par un navigateur) devient un JPG. */
+export function outputFormat(kind: InputKind): ImageFormat | 'pdf' {
+  return kind === 'heif' ? 'jpeg' : kind;
+}
+
+/** `contrat.pdf` → `contrat-filigrane.pdf`. */
+export function outputName(name: string, format: ImageFormat | 'pdf'): string {
+  const base = name.replace(/\.[^./\\]+$/, '');
+  return replaceExtension(base ? `${base}-filigrane` : '', EXTENSION[format]);
+}
+
+/**
+ * Plafond de pixels décodés, pour éviter que le navigateur ferme l'onglet faute de mémoire.
+ * Même valeur que heic-en-jpg : les iPhone et iPad ont beaucoup moins de mémoire par onglet.
+ */
+export function pixelBudget(isAppleMobile: boolean): number {
+  return isAppleMobile ? 50_000_000 : 120_000_000;
+}
+
+/* ------------------------------------------------------------------ */
+/* Réglages et texte                                                   */
+/* ------------------------------------------------------------------ */
+
+export type Density = 'espace' | 'normal' | 'dense';
+
+export interface WatermarkSettings {
+  text: string;
+  /** 0 à 1. */
+  opacity: number;
+  /** Hauteur de la police en pourcentage du plus petit côté de la page. */
+  sizePercent: number;
+  /** Degrés, sens inverse des aiguilles d'une montre, tel que vu à l'écran. */
+  angle: number;
+  /** Couleur `#rrggbb`. */
+  color: string;
+  density: Density;
+}
+
+/** Espace laissé entre deux répétitions, en proportion de la taille du bloc de texte. */
+export const DENSITY_GAP: Record<Density, { along: number; across: number }> = {
+  espace: { along: 1, across: 2 },
+  normal: { along: 0.4, across: 1 },
+  dense: { along: 0.15, across: 0.4 },
+};
+
+export const LINE_HEIGHT = 1.2;
+export const MAX_TEXT_LENGTH = 200;
+
+/** Lignes non vides du texte, espaces superflus retirés, en forme normalisée (accents composés). */
+export function textLines(text: string): string[] {
+  return text
+    .normalize('NFC')
+    // Espaces fines insécables (U+202F, U+2009) : absentes de la police standard des PDF.
+    .replace(/[  ]/g, ' ')
+    .replace(/\t/g, ' ')
+    .split(/\r\n|\r|\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+}
+
+/** Caractères hors jeu WinAnsi (police standard Helvetica des PDF) en plus du Latin-1 imprimable. */
+const WINANSI_EXTRA = new Set('€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ');
+
+/** Caractères que la police standard des PDF ne sait pas écrire (émoji, alphabets non latins…), sans doublon. */
+export function unencodableChars(text: string): string[] {
+  const bad = new Set<string>();
+  for (const ch of textLines(text).join('')) {
+    const code = ch.codePointAt(0)!;
+    const latin1 = (code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff);
+    if (!latin1 && !WINANSI_EXTRA.has(ch)) bad.add(ch);
+  }
+  return [...bad];
+}
+
+/** Date du jour au format JJ/MM/AAAA. */
+export function frenchDate(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Mosaïque                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface MosaicInput {
+  /** Surface à couvrir, repère y vers le haut. */
+  width: number;
+  height: number;
+  /** Largeur et hauteur du bloc de texte (toutes lignes). */
+  blockWidth: number;
+  blockHeight: number;
+  angle: number;
+  density: Density;
+}
+
+/**
+ * Centres des répétitions du texte couvrant toute la surface : grille tournée de l'angle du texte,
+ * une rangée sur deux décalée d'un demi-pas. Seuls les blocs qui touchent la surface sont gardés.
+ */
+export function mosaic({ width, height, blockWidth, blockHeight, angle, density }: MosaicInput): Point[] {
+  if (width <= 0 || height <= 0 || blockWidth <= 0 || blockHeight <= 0) return [];
+  const gap = DENSITY_GAP[density];
+  const stepAlong = blockWidth * (1 + gap.along);
+  const stepAcross = blockHeight * (1 + gap.across);
+  const rad = (angle * Math.PI) / 180;
+  const dir = { x: Math.cos(rad), y: Math.sin(rad) };
+  const perp = { x: -dir.y, y: dir.x };
+  const cx = width / 2;
+  const cy = height / 2;
+  const radius = Math.hypot(blockWidth, blockHeight) / 2;
+  const reach = Math.hypot(width, height) / 2 + radius;
+  const nAlong = Math.ceil(reach / stepAlong) + 1;
+  const nAcross = Math.ceil(reach / stepAcross) + 1;
+  const points: Point[] = [];
+  for (let j = -nAcross; j <= nAcross; j++) {
+    const shift = Math.abs(j) % 2 === 1 ? 0.5 : 0;
+    for (let i = -nAlong; i <= nAlong; i++) {
+      const a = (i + shift) * stepAlong;
+      const b = j * stepAcross;
+      const x = cx + a * dir.x + b * perp.x;
+      const y = cy + a * dir.y + b * perp.y;
+      if (x >= -radius && x <= width + radius && y >= -radius && y <= height + radius) points.push({ x, y });
+    }
+  }
+  return points;
+}
+
+/** Taille de police en unités de la surface. */
+export function fontSizeFor(width: number, height: number, sizePercent: number): number {
+  return (Math.min(width, height) * sizePercent) / 100;
+}
+
+/**
+ * Points de départ (ligne de base, à gauche) de chaque ligne d'un bloc centré sur `center`,
+ * repère y vers le haut, texte tourné de `angle`. Sert au PDF, où le texte se place par son origine.
+ * `ascent` : hauteur au-dessus de la ligne de base utilisée pour centrer verticalement (≈ 0,7 × taille).
+ */
+export function lineOrigins(center: Point, lineWidths: number[], fontSize: number, angle: number, ascent = 0.7 * fontSize): Point[] {
+  const rad = (angle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const lineStep = fontSize * LINE_HEIGHT;
+  const total = lineStep * (lineWidths.length - 1);
+  return lineWidths.map((w, k) => {
+    // Repère du bloc (non tourné) : ligne k centrée, la première en haut.
+    const lx = -w / 2;
+    const ly = total / 2 - k * lineStep - ascent / 2;
+    return { x: center.x + lx * cos - ly * sin, y: center.y + lx * sin + ly * cos };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Pages PDF : boîte visible et rotation                               */
+/* ------------------------------------------------------------------ */
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Rotation de page ramenée à 0, 90, 180 ou 270 (une valeur hors multiple de 90 est arrondie). */
+export function normalizeRotation(angle: number): 0 | 90 | 180 | 270 {
+  const r = ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
+  return r as 0 | 90 | 180 | 270;
+}
+
+/** Dimensions de la page telle qu'affichée (largeur et hauteur échangées si tournée d'un quart de tour). */
+export function displaySize(box: Box, rotation: 0 | 90 | 180 | 270): { width: number; height: number } {
+  return rotation === 90 || rotation === 270 ? { width: box.height, height: box.width } : { width: box.width, height: box.height };
+}
+
+/**
+ * Convertit un point du repère affiché (origine en bas à gauche, y vers le haut) en coordonnées PDF de la page.
+ * `/Rotate` tourne l'affichage dans le sens des aiguilles d'une montre.
+ */
+export function displayToPage(p: Point, box: Box, rotation: 0 | 90 | 180 | 270): Point {
+  const { width: w, height: h } = box;
+  let px: number;
+  let py: number;
+  switch (rotation) {
+    case 0:
+      [px, py] = [p.x, p.y];
+      break;
+    case 90:
+      [px, py] = [w - p.y, p.x];
+      break;
+    case 180:
+      [px, py] = [w - p.x, h - p.y];
+      break;
+    case 270:
+      [px, py] = [p.y, h - p.x];
+      break;
+  }
+  return { x: box.x + px, y: box.y + py };
+}
+
+/** Couleur `#rrggbb` en composantes 0 à 1. */
+export function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  const n = m ? parseInt(m[1]!, 16) : 0;
+  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 };
+}
+
+/* ------------------------------------------------------------------ */
+/* Métadonnées d'image (EXIF, XMP, GPS)                                */
+/* Écrit pour être extrait dans src/lib/ par l'outil « Supprimer EXIF/GPS ». */
+/* ------------------------------------------------------------------ */
+
+export interface ImageMetadata {
+  exif: boolean;
+  xmp: boolean;
+  /** Bloc IPTC (JPEG APP13) ou texte libre (PNG tEXt/iTXt/zTXt). */
+  other: boolean;
+  gps: boolean;
+}
+
+const EXIF_HEADER = 'Exif\0\0';
+const XMP_HEADER = 'http://ns.adobe.com/xap/1.0/\0';
+
+export interface JpegSegment {
+  marker: number;
+  /** Position du marqueur 0xFF. */
+  offset: number;
+  /** Longueur totale, marqueur compris. */
+  length: number;
+}
+
+/** Segments d'en-tête d'un JPEG, jusqu'au début des données d'image (SOS). Renvoie null si le fichier n'est pas un JPEG valide. */
+export function jpegSegments(bytes: Uint8Array): JpegSegment[] | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  const segments: JpegSegment[] = [];
+  let i = 2;
+  while (i + 4 <= bytes.length) {
+    if (bytes[i] !== 0xff) return null;
+    const marker = bytes[i + 1]!;
+    if (marker === 0xff) {
+      i++; // octet de remplissage
+      continue;
+    }
+    if (marker === 0xda || marker === 0xd9) break; // début des données ou fin
+    const length = (bytes[i + 2]! << 8) | bytes[i + 3]!;
+    if (length < 2 || i + 2 + length > bytes.length) return null;
+    segments.push({ marker, offset: i, length: length + 2 });
+    i += 2 + length;
+  }
+  return segments;
+}
+
+function segmentStartsWith(bytes: Uint8Array, seg: JpegSegment, header: string): boolean {
+  return seg.length >= 4 + header.length && ascii(bytes, seg.offset + 4, header.length) === header;
+}
+
+/** Vrai si le bloc TIFF (contenu d'un EXIF) déclare un pointeur vers des données GPS (étiquette 0x8825) dans l'IFD0. */
+export function tiffHasGps(tiff: Uint8Array): boolean {
+  if (tiff.length < 8) return false;
+  const order = ascii(tiff, 0, 2);
+  if (order !== 'II' && order !== 'MM') return false;
+  const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
+  const little = order === 'II';
+  const ifd = view.getUint32(4, little);
+  if (ifd + 2 > tiff.length) return false;
+  const count = view.getUint16(ifd, little);
+  for (let k = 0; k < count; k++) {
+    const entry = ifd + 2 + k * 12;
+    if (entry + 12 > tiff.length) return false;
+    if (view.getUint16(entry, little) === 0x8825) return true;
+  }
+  return false;
+}
+
+/** Métadonnées présentes dans un JPEG, PNG ou WebP (autres formats : rien de détecté). */
+export function readMetadata(bytes: Uint8Array): ImageMetadata {
+  const meta: ImageMetadata = { exif: false, xmp: false, other: false, gps: false };
+  const kind = detectKind(bytes);
+  if (kind === 'jpeg') {
+    for (const seg of jpegSegments(bytes) ?? []) {
+      if (seg.marker === 0xe1 && segmentStartsWith(bytes, seg, EXIF_HEADER)) {
+        meta.exif = true;
+        const start = seg.offset + 4 + EXIF_HEADER.length;
+        if (tiffHasGps(bytes.subarray(start, seg.offset + seg.length))) meta.gps = true;
+      } else if (seg.marker === 0xe1 && segmentStartsWith(bytes, seg, XMP_HEADER)) {
+        meta.xmp = true;
+      } else if (seg.marker === 0xed || seg.marker === 0xfe) {
+        meta.other = true; // IPTC (APP13) ou commentaire
+      }
+    }
+  } else if (kind === 'png') {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 8; i + 8 <= bytes.length; ) {
+      const length = view.getUint32(i);
+      const type = ascii(bytes, i + 4, 4);
+      const data = bytes.subarray(i + 8, Math.min(i + 8 + length, bytes.length));
+      if (type === 'eXIf') {
+        meta.exif = true;
+        if (tiffHasGps(data)) meta.gps = true;
+      } else if (type === 'iTXt' && ascii(data, 0, 17) === 'XML:com.adobe.xmp') meta.xmp = true;
+      else if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') meta.other = true;
+      if (type === 'IEND') break;
+      i += 12 + length;
+    }
+  } else if (kind === 'webp') {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 12; i + 8 <= bytes.length; ) {
+      const type = ascii(bytes, i, 4);
+      const length = view.getUint32(i + 4, true);
+      const data = bytes.subarray(i + 8, Math.min(i + 8 + length, bytes.length));
+      if (type === 'EXIF') {
+        meta.exif = true;
+        // Certains encodeurs gardent l'en-tête « Exif\0\0 » devant le bloc TIFF.
+        const tiff = ascii(data, 0, 6) === EXIF_HEADER ? data.subarray(6) : data;
+        if (tiffHasGps(tiff)) meta.gps = true;
+      } else if (type === 'XMP ') meta.xmp = true;
+      i += 8 + length + (length % 2);
+    }
+  }
+  return meta;
+}
+
+/**
+ * Retire d'un JPEG les blocs EXIF, XMP, IPTC et commentaires, sans réencoder l'image.
+ * Les autres segments (JFIF, profil de couleur ICC, tables) sont gardés. Attention : l'orientation EXIF
+ * disparaît avec l'EXIF ; une photo tournée par son étiquette s'affichera alors sans rotation.
+ * Renvoie null si le fichier n'est pas un JPEG lisible.
+ */
+export function stripJpegMetadata(bytes: Uint8Array): Uint8Array | null {
+  const segments = jpegSegments(bytes);
+  if (!segments) return null;
+  const drop = segments.filter(
+    (s) =>
+      (s.marker === 0xe1 && (segmentStartsWith(bytes, s, EXIF_HEADER) || segmentStartsWith(bytes, s, XMP_HEADER) || segmentStartsWith(bytes, s, 'http://ns.adobe.com/xmp/extension/\0'))) ||
+      s.marker === 0xed ||
+      s.marker === 0xfe,
+  );
+  if (drop.length === 0) return bytes;
+  const parts: Uint8Array[] = [];
+  let cursor = 0;
+  for (const s of drop) {
+    parts.push(bytes.subarray(cursor, s.offset));
+    cursor = s.offset + s.length;
+  }
+  parts.push(bytes.subarray(cursor));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+/** Phrase affichée après traitement d'une image : ce qui a été retiré. */
+export function metadataSummary(meta: ImageMetadata): string {
+  if (meta.gps) return 'métadonnées supprimées, dont position GPS';
+  if (meta.exif || meta.xmp || meta.other) return 'métadonnées supprimées';
+  return 'aucune métadonnée trouvée';
+}
