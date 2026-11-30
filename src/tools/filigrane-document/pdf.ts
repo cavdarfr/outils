@@ -253,10 +253,10 @@ function checkForm(lib: Lib, doc: Doc): void {
 function hasAttachments(lib: Lib, doc: Doc): boolean {
   const { PDFName, PDFDict, PDFArray, PDFStream, PDFRef } = lib;
   const { context } = doc;
-  // Une chaîne de références trop longue (ou un cycle) est traitée comme une pièce jointe.
+  // Une référence vers une autre référence (fichier non conforme) est traitée comme une pièce jointe.
   const isDict = (v: PdfLib.PDFObject | undefined) => {
-    for (let i = 0; i < 32 && v instanceof PDFRef; i++) v = context.lookup(v);
-    return v instanceof PDFDict || v instanceof PDFRef;
+    const target = context.lookup(v);
+    return target instanceof PDFDict || target instanceof PDFRef;
   };
   const names = doc.catalog.lookupMaybe(PDFName.of('Names'), PDFDict);
   if (names?.get(PDFName.of('EmbeddedFiles')) || doc.catalog.get(PDFName.of('AF'))) return true;
