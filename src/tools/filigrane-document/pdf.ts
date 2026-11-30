@@ -264,7 +264,7 @@ function hasAttachments(lib: Lib, doc: Doc): boolean {
     if (page.node.get(PDFName.of('AF'))) return true;
     for (const entry of page.node.lookupMaybe(PDFName.of('Annots'), PDFArray)?.asArray() ?? []) {
       const annot = context.lookup(entry);
-      if (annot instanceof PDFDict && annot.get(PDFName.of('Subtype')) === PDFName.of('FileAttachment')) return true;
+      if (annot instanceof PDFDict && context.lookup(annot.get(PDFName.of('Subtype'))) === PDFName.of('FileAttachment')) return true;
     }
   }
   for (const [, obj] of context.enumerateIndirectObjects()) {

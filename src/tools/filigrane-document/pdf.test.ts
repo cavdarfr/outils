@@ -429,6 +429,14 @@ describe('pièces jointes : refus', () => {
     await refused(doc);
   });
 
+  it('annotation FileAttachment dont le sous-type est une référence indirecte', async () => {
+    const { doc, page } = await base();
+    const subtype = doc.context.register(PDFName.of('FileAttachment'));
+    const annot = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: subtype, Rect: [0, 0, 20, 20], FS: PDFString.of('note.txt') }));
+    page.node.set(PDFName.of('Annots'), doc.context.obj([annot]));
+    await refused(doc);
+  });
+
   it('/AF dans le catalogue ou dans une page', async () => {
     const a = await base();
     a.doc.catalog.set(PDFName.of('AF'), a.doc.context.obj([]));
