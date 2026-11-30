@@ -34,6 +34,8 @@ export function useFileJobs<P, R>(createWorker: () => Worker, options: { timeout
   const nextId = useRef(1);
   const urls = useRef<string[]>([]);
   const mounted = useRef(true);
+  /** Incrémentée par `clear()` : une archive en préparation pour des résultats effacés n'est pas téléchargée. */
+  const generation = useRef(0);
 
   useEffect(
     () => () => {
@@ -84,15 +86,18 @@ export function useFileJobs<P, R>(createWorker: () => Worker, options: { timeout
   async function downloadAll(zipName: string) {
     const done = items.filter((it): it is FileItem & { blob: Blob; name: string } => it.status === 'ok' && !!it.blob && !!it.name);
     if (done.length === 0) return;
+    const started = generation.current;
     setZipping(true);
     try {
-      downloadBlob(await zipFiles(done), zipName);
+      const zip = await zipFiles(done);
+      if (mounted.current && generation.current === started) downloadBlob(zip, zipName);
     } finally {
-      setZipping(false);
+      if (mounted.current) setZipping(false);
     }
   }
 
   function clear() {
+    generation.current++;
     urls.current.forEach((u) => URL.revokeObjectURL(u));
     urls.current = [];
     setItems([]);

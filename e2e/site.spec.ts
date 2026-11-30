@@ -3,6 +3,8 @@ import { expect, test } from '@playwright/test';
 
 // Toutes les pages publiées, d'après le sitemap : un nouvel outil est contrôlé sans modifier ce fichier.
 test('accessibilité de toutes les pages du sitemap', async ({ page, request, baseURL }) => {
+  // Une analyse axe par page : la durée croît avec le nombre d'outils (Firefox dépassait 30 s sous charge).
+  test.slow();
   const sitemap = await (await request.get('/sitemap.xml')).text();
   const paths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]!).pathname);
   expect(paths.length).toBeGreaterThan(4);
@@ -38,6 +40,17 @@ test('en-têtes de sécurité', async ({ request }) => {
   expect(worker.length).toBeGreaterThan(0);
   const asset = await request.get(worker[0]!);
   expect(asset.headers()['content-security-policy']).toContain("connect-src 'self'");
+});
+
+test('licences tierces servies et liées depuis la page des licences', async ({ page, request }) => {
+  await page.goto('/licences');
+  const href = await page.getByRole('link', { name: 'licences-tierces.txt' }).getAttribute('href');
+  const res = await request.get(href!);
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toContain('text/plain');
+  const text = await res.text();
+  for (const name of ['@cantoo/pdf-lib@', 'fflate@', 'preact@', 'pdfjs-dist@']) expect(text).toContain(`\n${name}`);
+  expect(text).toContain('Permission is hereby granted');
 });
 
 test('sitemap et robots', async ({ request }) => {

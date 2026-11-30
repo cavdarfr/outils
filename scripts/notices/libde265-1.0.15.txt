@@ -1,0 +1,11 @@
+libde265 1.0.15, décodeur H.265 compilé avec libheif dans /vendor/libheif-js/1.23.5/libheif-bundle.mjs.
+Source : https://github.com/strukturag/libde265/tree/v1.0.15
+
+Copyright (c) 2013-2014 struktur AG, Dirk Farin <farin@struktur.de>
+
+libde265 is free software: you can redistribute it and/or modify
+it under the terms of the GNU Lesser General Public License as
+published by the Free Software Foundation, either version 3 of
+the License, or (at your option) any later version.
+
+Texte de la LGPL-3.0 et de la GPL-3.0 : /vendor/libheif-js/1.23.5/LICENSE-libheif.txt

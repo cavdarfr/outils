@@ -7,3 +7,4 @@ playwright-report/
 .env*
 .DS_Store
 public/vendor/
+public/licences-tierces.txt

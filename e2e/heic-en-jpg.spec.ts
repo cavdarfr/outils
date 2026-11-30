@@ -46,6 +46,36 @@ test('convertit un PNG en PNG redimensionné', async ({ page, baseURL }) => {
   await guard.assertClean();
 });
 
+test("une archive en préparation n'est pas téléchargée après « Effacer »", async ({ page }) => {
+  await gotoTool(page, '/heic-en-jpg');
+  await page.getByTestId('file-input').setInputFiles([PNG, PNG]);
+  await expect(page.locator('.file[data-status="ok"]')).toHaveCount(2, { timeout: 30_000 });
+  // La lecture des résultats pour le ZIP attend un signal de la page : on efface pendant ce temps.
+  await page.evaluate(() => {
+    const original = Blob.prototype.arrayBuffer;
+    const w = window as unknown as { releaseZip: () => void; zipReads: number };
+    const gate = new Promise<void>((resolve) => (w.releaseZip = resolve));
+    w.zipReads = 0;
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      await gate;
+      const buffer = await original.call(this);
+      w.zipReads++;
+      return buffer;
+    };
+  });
+  let downloads = 0;
+  page.on('download', () => downloads++);
+  await page.getByRole('button', { name: 'Tout télécharger (ZIP)' }).click();
+  await expect(page.getByRole('button', { name: 'Préparation…' })).toBeVisible();
+  await page.getByRole('button', { name: 'Effacer' }).click();
+  await expect(page.locator('.file')).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { releaseZip: () => void }).releaseZip());
+  // Les deux résultats ont été lus : l'archive est prête, son téléchargement aurait eu lieu maintenant.
+  await page.waitForFunction(() => (window as unknown as { zipReads: number }).zipReads === 2);
+  await page.waitForTimeout(500);
+  expect(downloads).toBe(0);
+});
+
 test('plusieurs fichiers : archive ZIP', async ({ page, baseURL }) => {
   const guard = guardNetwork(page, baseURL!);
   await gotoTool(page, '/heic-en-jpg');
@@ -94,4 +124,7 @@ test('libheif est servi sans modification', async ({ request }) => {
   expect(served.equals(original)).toBe(true);
   const license = await (await request.get(LIBHEIF_URL.replace('libheif-bundle.mjs', 'LICENSE.txt'))).text();
   expect(license).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+  const libheifLicense = await (await request.get(LIBHEIF_URL.replace('libheif-bundle.mjs', 'LICENSE-libheif.txt'))).text();
+  expect(libheifLicense).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+  expect(libheifLicense).toContain('GNU GENERAL PUBLIC LICENSE');
 });

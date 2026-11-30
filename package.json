@@ -10,15 +10,17 @@
     "test": "vitest run",
     "check": "astro check && vitest run && pnpm build",
     "e2e": "playwright test",
-    "vendor": "node scripts/copy-vendor.mjs",
+    "vendor": "node scripts/copy-vendor.mjs && node scripts/third-party-notices.mjs",
     "e2e:prod": "E2E_BASE_URL=${E2E_BASE_URL:-https://outils.cavdar.dev} playwright test --project=chromium --project=mobile-safari",
     "new-tool": "node scripts/new-tool.mjs"
   },
   "dependencies": {
     "@astrojs/preact": "^6.1.6",
+    "@cantoo/pdf-lib": "^2.11.1",
     "astro": "^7.4.12",
     "fflate": "^0.8.3",
     "libheif-js": "^1.23.5",
+    "pdfjs-dist": "^6.5.438",
     "preact": "^11.2.0"
   },
   "devDependencies": {

@@ -2,9 +2,23 @@
 import Base from '../layouts/Base.astro';
 import { LIBHEIF_URL, LIBHEIF_VERSION } from '../tools/heic-en-jpg/vendor';
 
+// Sources exactes du binaire libheif-bundle.mjs servi (libheif-js 1.23.5 assemble la release v1.23.5 de
+// libheif-emscripten, compilée avec Emscripten 3.1.61 depuis libheif 413e2a8 et libde265 1.0.15). À revoir à
+// chaque mise à jour de libheif-js, comme scripts/notices/ (un test unitaire compare la version).
+if (LIBHEIF_VERSION !== '1.23.5') throw new Error('libheif-js a changé : mettre à jour les sources dans licences.astro');
+const libheifSources = [
+  { name: 'libheif (commit 413e2a8)', url: 'https://github.com/strukturag/libheif/tree/413e2a87e6a70b3eccc3a3adc5801179dd2d9e00' },
+  { name: 'libde265 1.0.15', url: 'https://github.com/strukturag/libde265/tree/v1.0.15' },
+  { name: 'libheif-emscripten v1.23.5 (compilation WebAssembly, Emscripten 3.1.61)', url: 'https://github.com/catdad-experiments/libheif-emscripten/tree/v1.23.5' },
+  { name: 'libheif-js 1.23.5 (assemblage du paquet npm)', url: 'https://github.com/catdad-experiments/libheif-js/tree/1.23.5' },
+];
+
 const libs = [
   { name: 'libheif', license: 'LGPL-3.0', url: 'https://github.com/strukturag/libheif', use: 'Décodage HEIC quand le navigateur ne le fait pas lui-même' },
+  { name: 'libde265', license: 'LGPL-3.0', url: 'https://github.com/strukturag/libde265', use: 'Décodeur HEVC compilé avec libheif dans le même fichier' },
   { name: 'libheif-js', license: 'LGPL-3.0', url: 'https://github.com/catdad-experiments/libheif-js', use: 'Compilation de libheif pour le navigateur' },
+  { name: 'pdf-lib (fork @cantoo/pdf-lib)', license: 'MIT', url: 'https://github.com/cantoo-scribe/pdf-lib', use: 'Bibliothèque de lecture et d’écriture de PDF, chargée seulement par les outils PDF' },
+  { name: 'PDF.js (pdfjs-dist)', license: 'Apache-2.0', url: 'https://github.com/mozilla/pdf.js', use: 'Bibliothèque de rendu des pages PDF, chargée seulement par les outils PDF' },
   { name: 'fflate', license: 'MIT', url: 'https://github.com/101arrowz/fflate', use: 'Création des archives ZIP' },
   { name: 'Preact', license: 'MIT', url: 'https://github.com/preactjs/preact', use: 'Interface des outils' },
   { name: 'Astro', license: 'MIT', url: 'https://github.com/withastro/astro', use: 'Génération du site' },
@@ -18,7 +32,11 @@ const libs = [
   <ul>
     {libs.map((l) => <li><a href={l.url}>{l.name}</a> — {l.license}. {l.use}.</li>)}
   </ul>
+  <p>Le texte des licences et des mentions de copyright des bibliothèques JavaScript servies au navigateur, de leurs dépendances et des composants qu'elles intègrent est réuni dans <a href="/licences-tierces.txt">licences-tierces.txt</a>. Il comprend le petit code client qu'ajoutent Astro, Preact Signals et Vite au moment de la construction.</p>
   <p>
-    libheif et libheif-js sont distribuées sous licence LGPL-3.0. Le site sert le fichier <code>libheif-bundle.mjs</code> du paquet npm libheif-js {LIBHEIF_VERSION} sans aucune modification, à une adresse fixe (<a href={LIBHEIF_URL}>{LIBHEIF_URL}</a>), avec <a href={LIBHEIF_URL.replace('libheif-bundle.mjs', 'LICENSE.txt')}>le texte de sa licence</a>. Il n'est chargé que si votre navigateur ne sait pas lire le HEIC. Le code source de ces bibliothèques est disponible aux adresses ci-dessus.
+    libheif, libde265 et libheif-js sont distribuées sous licence LGPL-3.0. Le site sert le fichier <code>libheif-bundle.mjs</code> du paquet npm libheif-js {LIBHEIF_VERSION} sans aucune modification, à une adresse fixe (<a href={LIBHEIF_URL}>{LIBHEIF_URL}</a>), avec <a href={LIBHEIF_URL.replace('libheif-bundle.mjs', 'LICENSE.txt')}>la licence de libheif-js</a> et <a href={LIBHEIF_URL.replace('libheif-bundle.mjs', 'LICENSE-libheif.txt')}>celle de libheif</a>, qui reprend le texte de la GPL-3.0 que la LGPL-3.0 complète. Ce fichier contient libheif et libde265 compilés en WebAssembly, avec le code JavaScript d'Emscripten (notices dans licences-tierces.txt). Il n'est chargé que pour un fichier HEIC que votre navigateur ne parvient pas à décoder lui-même. Sources et scripts qui ont produit ce binaire :
   </p>
+  <ul>
+    {libheifSources.map((l) => <li><a href={l.url}>{l.name}</a></li>)}
+  </ul>
 </Base>
