@@ -3,7 +3,7 @@ import { inflateSync } from 'node:zlib';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, degrees } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { imageDimensions, readMetadata, type WatermarkSettings } from './logic';
-import { PDF_ERRORS, attachmentScan, watermarkPdf } from './pdf';
+import { PDF_ERRORS, watermarkPdf } from './pdf';
 
 const settings: WatermarkSettings = {
   text: 'Copie pour l’agence Exemple\nle 26/11/2026 – réservée',
@@ -532,18 +532,6 @@ describe('revue finale d7d560f', () => {
     const text = new Array(100).fill('I').join('\n');
     await expect(watermarkPdf(await doc.save(), { ...settings, text, sizePercent: 2, angle: 0, density: 'dense' })).rejects.toThrow(PDF_ERRORS.tooComplex);
   }, 120_000);
-
-  it('tableau /RF partagé : examiné une seule fois, chaque élément décompté', async () => {
-    const doc = await PDFDocument.create();
-    doc.addPage([100, 100]);
-    const items = Array.from({ length: 1000 }, (_, i) => PDFString.of(`partie-${i}`));
-    const shared = doc.context.register(doc.context.obj(items));
-    for (let i = 0; i < 100; i++) doc.context.register(doc.context.obj({ RF: { F: shared } }));
-    // Budget de 10 000 visites : suffisant si le tableau n'est examiné qu'une fois (pas de flux : aucune pièce jointe).
-    expect(attachmentScan(doc, 10_000)).toBe(false);
-    // Budget trop faible pour décompter ses 1000 éléments : considéré comme présent (refus).
-    expect(attachmentScan(doc, 500)).toBe(true);
-  });
 
   it('formulaire XFA : refus', async () => {
     const doc = await PDFDocument.create();

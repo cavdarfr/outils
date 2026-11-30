@@ -244,97 +244,43 @@ function checkForm(lib: Lib, doc: Doc): void {
   }
 }
 
-/** Objets et entrées examinés au plus par la détection des pièces jointes (coût borné). */
-const MAX_DETECTION_VISITS = 5_000_000;
-
 /**
  * Détection large des pièces jointes, sans rien modifier : `/Names /EmbeddedFiles`, annotation `FileAttachment`,
- * `/AF` dans le catalogue ou une page, ou tout dictionnaire dont `/EF` ou `/RF` désigne un dictionnaire ayant au
- * moins une entrée non nulle qui, résolue, est un flux ou un dictionnaire (ou, pour `/RF`, un tableau contenant un
- * flux). Un faux positif (ressource nommée `/EF` de même forme) fait seulement refuser le PDF.
+ * `/AF` dans le catalogue ou une page, ou tout dictionnaire, direct ou indirect, dont `/EF` ou `/RF` désigne un
+ * dictionnaire. Un faux positif (police nommée `/EF`, par exemple) fait seulement refuser le PDF. Coût linéaire :
+ * chaque objet est vu une fois, sans suivre les références.
  */
-function hasAttachments(lib: Lib, doc: Doc, budget = MAX_DETECTION_VISITS): boolean {
+function hasAttachments(lib: Lib, doc: Doc): boolean {
   const { PDFName, PDFDict, PDFArray, PDFStream, PDFRef } = lib;
   const { context } = doc;
-  let visits = 0;
-  /** Budget partagé ; dépassé, la détection conclut à la présence d'une pièce jointe (refus). */
-  const spend = (n = 1) => {
-    visits += n;
-    if (visits > budget) throw OVER;
+  // Une chaîne de références trop longue (ou un cycle) est traitée comme une pièce jointe.
+  const isDict = (v: PdfLib.PDFObject | undefined) => {
+    for (let i = 0; i < 32 && v instanceof PDFRef; i++) v = context.lookup(v);
+    return v instanceof PDFDict || v instanceof PDFRef;
   };
-  /** Suit toute la chaîne de références ; un cycle conclut aussi à la présence d'une pièce jointe. */
-  const resolve = (v: PdfLib.PDFObject | undefined): PdfLib.PDFObject | undefined => {
-    const seen = new Set<string>();
-    while (v instanceof PDFRef) {
-      spend();
-      const key = v.toString();
-      if (seen.has(key)) throw OVER;
-      seen.add(key);
-      v = context.lookup(v);
+  const names = doc.catalog.lookupMaybe(PDFName.of('Names'), PDFDict);
+  if (names?.get(PDFName.of('EmbeddedFiles')) || doc.catalog.get(PDFName.of('AF'))) return true;
+  for (const page of doc.getPages()) {
+    if (page.node.get(PDFName.of('AF'))) return true;
+    for (const entry of page.node.lookupMaybe(PDFName.of('Annots'), PDFArray)?.asArray() ?? []) {
+      const annot = context.lookup(entry);
+      if (annot instanceof PDFDict && annot.get(PDFName.of('Subtype')) === PDFName.of('FileAttachment')) return true;
     }
-    return v;
-  };
-  const scannedArrays = new Set<PdfLib.PDFArray>();
-  const fileEntries = (d: PdfLib.PDFDict, key: 'EF' | 'RF') => {
-    const value = resolve(d.get(PDFName.of(key)));
-    if (!(value instanceof PDFDict)) return false;
-    for (const [, v] of value.entries()) {
-      spend();
-      const target = resolve(v);
-      if (target instanceof PDFStream || target instanceof PDFDict) return true;
-      // Tableau de /RF : examiné une seule fois même s'il est partagé, chaque élément décompté.
-      if (key === 'RF' && target instanceof PDFArray && !scannedArrays.has(target)) {
-        scannedArrays.add(target);
-        for (const item of target.asArray()) {
-          spend();
-          if (resolve(item) instanceof PDFStream) return true;
-        }
-      }
-    }
-    return false;
-  };
-  try {
-    if (resolve(doc.catalog.get(PDFName.of('Names'))) instanceof PDFDict) {
-      const names = resolve(doc.catalog.get(PDFName.of('Names'))) as PdfLib.PDFDict;
-      if (names.get(PDFName.of('EmbeddedFiles'))) return true;
-    }
-    if (doc.catalog.get(PDFName.of('AF'))) return true;
-    for (const page of doc.getPages()) {
-      if (page.node.get(PDFName.of('AF'))) return true;
-      const annots = resolve(page.node.get(PDFName.of('Annots')));
-      for (const entry of annots instanceof PDFArray ? annots.asArray() : []) {
-        const annot = resolve(entry);
-        if (annot instanceof PDFDict && resolve(annot.get(PDFName.of('Subtype'))) === PDFName.of('FileAttachment')) return true;
-      }
-    }
-    for (const [, obj] of context.enumerateIndirectObjects()) {
-      // Dictionnaires directs imbriqués dans l'objet, sans suivre les références (chaque objet indirect est vu ici).
-      const stack: PdfLib.PDFObject[] = [obj];
-      while (stack.length > 0) {
-        spend();
-        const o = stack.pop()!;
-        if (o instanceof PDFStream) stack.push(o.dict);
-        else if (o instanceof PDFDict) {
-          if (fileEntries(o, 'EF') || fileEntries(o, 'RF')) return true;
-          for (const [, v] of o.entries()) if (!(v instanceof PDFRef)) stack.push(v);
-        } else if (o instanceof PDFArray) {
-          spend(o.size());
-          for (const v of o.asArray()) if (!(v instanceof PDFRef)) stack.push(v);
-        }
-      }
-    }
-    return false;
-  } catch (error) {
-    if (error === OVER) return true;
-    throw error;
   }
-}
-
-const OVER = Symbol('budget de détection dépassé');
-
-/** Détection des pièces jointes sur un document déjà chargé (exportée pour les tests, budget réglable). */
-export function attachmentScan(doc: Doc, budget = MAX_DETECTION_VISITS): boolean {
-  return hasAttachments(pdfLib, doc, budget);
+  for (const [, obj] of context.enumerateIndirectObjects()) {
+    const stack: PdfLib.PDFObject[] = [obj];
+    while (stack.length > 0) {
+      const o = stack.pop()!;
+      if (o instanceof PDFStream) stack.push(o.dict);
+      else if (o instanceof PDFDict) {
+        if (isDict(o.get(PDFName.of('EF'))) || isDict(o.get(PDFName.of('RF')))) return true;
+        for (const [, v] of o.entries()) if (!(v instanceof PDFRef)) stack.push(v);
+      } else if (o instanceof PDFArray) {
+        for (const v of o.asArray()) if (!(v instanceof PDFRef)) stack.push(v);
+      }
+    }
+  }
+  return false;
 }
 
 /** Opérateurs au plus ajoutés à tout le document (aplatissement et mosaïque, toutes pages confondues). */
