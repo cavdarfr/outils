@@ -1,0 +1,46 @@
+---
+import ToolLayout from '../layouts/ToolLayout.astro';
+import Tool from '../tools/pdf-pages/Tool';
+---
+
+<ToolLayout slug="pdf-pages">
+  <Tool client:load />
+  <Fragment slot="help">
+    <h2>Comment ça marche</h2>
+    <ol>
+      <li>Déposez un ou plusieurs PDF : toutes leurs pages s'affichent en miniatures, à la suite, dans l'ordre d'ajout.</li>
+      <li>Réordonnez les fichiers (flèches ↑ ↓) ou les pages (poignée ⠿ à glisser, ou flèches ← →), tournez ou supprimez des pages. Cochez plusieurs pages pour les tourner ou les supprimer ensemble. Vous pouvez annuler la dernière suppression tant que vous n’avez pas modifié les pages, les fichiers ou les réglages de découpe.</li>
+      <li>Choisissez le résultat : un seul PDF (fusion), un PDF par page, ou un PDF par plage de pages (par exemple « 1-3, 4, 5-8 »).</li>
+      <li>Téléchargez le PDF, ou tous les PDF d'un coup dans un fichier ZIP. « Retour à l’éditeur » permet de reprendre les modifications sans recharger les fichiers.</li>
+    </ol>
+    <p>Supprimer une page la retire du document, pas forcément de tout le fichier : l'outil ne convient pas pour effacer une information confidentielle (voir les questions ci-dessous).</p>
+    <h2>Questions fréquentes</h2>
+    <h3>Mes PDF sont-ils envoyés sur un serveur ?</h3>
+    <p>Non. Rien n'est envoyé : la lecture, les miniatures et l'écriture des PDF se font dans votre navigateur, sur votre appareil. Le site est statique (sans serveur capable de recevoir un fichier) et sa politique de sécurité bloque les connexions vers d'autres domaines. Le code est public et vérifiable.</p>
+    <h3>Le contenu des pages est-il modifié ?</h3>
+    <p>Le contenu visible de chaque page est copié sans recompression : texte, images et qualité sont conservés. La rotation est une indication d'orientation enregistrée dans le PDF. Les annotations de la page (notes, surlignages) suivent la page. Les calques sont repris avec leur état initial : un calque masqué dans le PDF d'origine reste masqué.</p>
+    <h3>Qu'est-ce qui peut se perdre ou changer ?</h3>
+    <ul>
+      <li>Les signets (le sommaire affiché sur le côté par les lecteurs PDF) ne sont pas repris.</li>
+      <li>Un lien interne qui mène à une page présente dans le PDF produit est conservé et pointe vers cette page, même déplacée. Un lien qui mène directement à une page supprimée, ou placée dans un autre fichier lors d'une découpe, est retiré : la zone n'est plus cliquable. Un lien vers une destination nommée est converti en lien direct vers sa page. Dans un lien qui enchaîne plusieurs actions, une étape vers une page retirée est gardée mais ne mène plus nulle part.</li>
+      <li>Les champs de formulaire gardent leur aspect, mais ne sont plus remplissables : le PDF produit n'a plus de formulaire, chaque champ est remplacé par une annotation fixe qui reproduit son apparence. L'aspect conservé est celui qui est enregistré dans le PDF : certains lecteurs, comme celui de Safari, redessinent les champs à leur manière, et le PDF produit peut donc y apparaître différemment de l'original. Certains formulaires sont refusés (voir ci-dessous).</li>
+      <li>Chaque PDF produit conserve les pièces jointes des documents dont il reprend des pages ; lors d'une fusion, deux pièces jointes de même nom sont gardées toutes les deux. Scripts et contenus 3D ou multimédias ne sont pas triés : ils peuvent rester dans le PDF produit.</li>
+      <li>Les métadonnées du document (titre, auteur), le balisage d'accessibilité, les articles (fils de lecture) et les réglages secondaires des calques ne sont pas repris.</li>
+      <li>Les signatures électroniques ne sont pas reprises : les données de signature partent avec le formulaire, seule l'apparence des champs de signature peut rester visible. Une signature n'est de toute façon plus valable après une modification du fichier.</li>
+    </ul>
+    <h3>Puis-je retirer une information confidentielle avec cet outil ?</h3>
+    <p>Non. L'outil réorganise des pages, il ne nettoie pas le fichier. Une page retirée n'est plus dans le document : elle ne s'affiche plus et ne fait plus partie des pages. En revanche, des éléments qu'elle partageait avec les pages gardées (images, polices, ressources, pièces jointes) peuvent rester dans le fichier et en être extraits. De même, l'outil n'est pas conçu pour supprimer les scripts ou les fichiers joints d'un PDF. Ne l'utilisez pas pour retirer une information confidentielle : utilisez un logiciel de caviardage prévu pour cela, qui supprime réellement les contenus.</p>
+    <h3>Quels PDF sont refusés ?</h3>
+    <p>La protection est contrôlée au dépôt du fichier ; les autres contrôles ont lieu au moment de créer le PDF.</p>
+    <ul>
+      <li>Les PDF protégés par un mot de passe ou dont le propriétaire a limité les modifications (voir la question suivante).</li>
+      <li>Les PDF dont le formulaire s'affiche différemment selon le lecteur : formulaire XFA, formulaire qui demande au lecteur de redessiner ses champs, ou champ visible à l'écran ou à l'impression sans apparence enregistrée. Leurs valeurs risqueraient d'être perdues, puisque le PDF produit ne garde que l'aspect des champs.</li>
+    </ul>
+    <h3>Mon PDF est protégé par un mot de passe</h3>
+    <p>L'outil ne lit pas les PDF protégés, ni ceux dont le propriétaire a limité les modifications. Ouvrez le fichier avec son mot de passe dans votre lecteur PDF, enregistrez une copie sans protection si vous en avez le droit, puis déposez cette copie.</p>
+    <h3>Comment écrire les plages de découpe ?</h3>
+    <p>Avec les numéros affichés sous les miniatures, dans l'ordre en cours : « 1-3 » pour les pages 1 à 3, « 5 » pour la page 5 seule, « 8- » de la page 8 à la fin. Séparez les plages par des virgules : chaque plage donne un PDF. Les PDF créés sont gardés en mémoire jusqu'au téléchargement : il ne peut y avoir plus de plages que de pages, et le total des pages produites ne peut dépasser le double du nombre de pages, dans la limite de 5 000 pages (ou du nombre de pages du document s'il est plus grand).</p>
+    <h3>Y a-t-il une limite de taille ?</h3>
+    <p>Oui, sur la taille totale des PDF déposés : 500 Mo sur un ordinateur, 100 Mo sur iPhone et iPad. Les PDF produits par une création ne peuvent dépasser, ensemble, 300 Mo sur un ordinateur et 150 Mo sur iPhone et iPad : les pièces jointes du document étant recopiées dans chaque PDF, une découpe en nombreuses parties peut atteindre ce plafond, et la création s'arrête alors avec un message. La mémoire réellement utilisée est plus grande, car les fichiers sont lus pour les miniatures puis relus pour créer les PDF, qui s'ajoutent. Les onglets d'iPhone et d'iPad disposant de bien moins de mémoire, un très gros PDF peut y fermer l'onglet même sous la limite : utilisez alors un ordinateur ou traitez les fichiers en plusieurs fois.</p>
+  </Fragment>
+</ToolLayout>

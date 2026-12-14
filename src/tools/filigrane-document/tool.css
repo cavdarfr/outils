@@ -8,10 +8,16 @@
   flex-wrap: wrap;
   margin-top: 16px;
 }
-.filigrane .selection p {
-  margin: 0;
+.filigrane .selection select {
+  flex: 1 1 180px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
 .filigrane-layout {

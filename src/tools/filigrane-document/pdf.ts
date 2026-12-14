@@ -1,5 +1,4 @@
 import type * as PdfLib from '@cantoo/pdf-lib';
-import * as pdfLib from '@cantoo/pdf-lib';
 import {
   LINE_HEIGHT,
   appearanceMatrix,
