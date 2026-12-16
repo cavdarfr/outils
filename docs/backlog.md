@@ -9,8 +9,7 @@ Plan complet : voir `PLAN.md` hors dépôt (revue du 2026-11-20). Statuts : idé
 | PDF : fusion, découpe, rotation, réordonnancement, suppression de pages | 1 | en ligne |
 | Emoji animés Slack/Discord | 1 | prévu |
 | Supprimer les EXIF/GPS d'une photo (reprend la logique EXIF du filigrane, extraite dans `src/lib/` à ce 2e usage) | 1 | prévu |
-| Compresser une image | 1 | idée |
-| Redimensionner une image | 1 | idée |
+| Compresser et redimensionner des images (`/compresser-image`, avec poids maximal ; chaîne d'images extraite d'abord dans `src/lib/` ; promesse dans `PLAN.md`) | 1 | prévu |
 | Photo d'identité au format réglementaire + planche 10×15 | 2 | idée (prototype dans `labs/` d'abord) |
 | Mini-jeux sous `/jeux/` | 3 | idée |
 | Générateur de mèmes (modèles libres de droits) | 3 | idée |
@@ -57,7 +56,7 @@ Référence : https://jpegxl.info/. Ajout à la feuille de route demandé le 26 
 
 Idées tirées d'une comparaison avec bored.com, retenues seulement si elles tiennent entièrement dans le navigateur, sans service tiers. Ordre proposé selon l'utilité et l'effort ; demande en France non mesurée. Celles qui recoupent une ligne du tableau (compression et redimensionnement, QR code, signature, calculateurs) n'y sont pas dupliquées.
 
-- **Compresser et redimensionner des images** : même chaîne que le convertisseur HEIC (`Dropzone`, worker, canvas).
+- **Compresser et redimensionner des images** : même chaîne que le convertisseur HEIC (`Dropzone`, worker, canvas). Retenue le 16 décembre : voir la ligne « prévu » du tableau.
 - **Générateur de QR code** : lien, texte et Wi-Fi ; englobe la partie QR Wi-Fi de la ligne « QR code Wi-Fi, salaire brut/net ».
 - **Signer un PDF** : signature dessinée, placée sur une page, avec `pdf-lib` ; complète la fusion et la découpe PDF. Ajoute une signature sans modifier les valeurs du document.
 - **Facture simple** : portage de FastFacture (formulaire, modèle fixe, numérotation locale, PDF, sauvegarde JSON). Sans serveur, il perd le lien temporaire et son QR code, et le registre d'empreintes ; le PDF se partage par la feuille de partage du téléphone. Ne rien promettre sur la facturation électronique obligatoire entre professionnels (septembre 2027).
