@@ -40,9 +40,9 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
-  # Aperçu de chaque PR du dépôt (pas des forks, qui n'ont pas accès aux secrets).
+  # Aperçu de chaque PR du dépôt, sauf celles des forks et de Dependabot, qui n'ont pas accès aux secrets.
   preview:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
     needs: check
     runs-on: ubuntu-latest
     steps:
