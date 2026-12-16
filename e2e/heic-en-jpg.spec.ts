@@ -128,3 +128,17 @@ test('libheif est servi sans modification', async ({ request }) => {
   expect(libheifLicense).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
   expect(libheifLicense).toContain('GNU GENERAL PUBLIC LICENSE');
 });
+
+test('noms distincts et reconversion explicite de tout le lot', async ({ page, baseURL }) => {
+  const guard = guardNetwork(page, baseURL!);
+  await gotoTool(page, '/heic-en-jpg');
+  await page.getByTestId('file-input').setInputFiles([HEIC, PNG]);
+  const names = page.locator('.file-name');
+  await expect(names).toHaveText(['exemple.jpg', 'exemple (2).jpg'], { timeout: 30_000 });
+  await page.getByRole('radio', { name: 'PNG' }).check();
+  await expect(page.locator('a[download]').last()).toHaveAttribute('download', 'exemple (2).jpg');
+  await page.getByRole('button', { name: 'Reconvertir le lot' }).click();
+  await expect(names).toHaveText(['exemple.png', 'exemple (2).png'], { timeout: 30_000 });
+  await expect(page.locator('a[download]').last()).toHaveAttribute('download', 'exemple (2).png');
+  await guard.assertClean();
+});

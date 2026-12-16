@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import PrivacyNote from '../components/PrivacyNote.astro';
 
 interface Props {
   title: string;
@@ -42,7 +43,7 @@ const repo = 'https://github.com/cavdarfr/outils';
         <img src="/favicon.svg" alt="" width="28" height="28" />
         <span>Outils</span>
       </a>
-      <span class="tagline">Tout se passe dans votre navigateur</span>
+      <PrivacyNote />
     </header>
     <main id="contenu">
       <slot />

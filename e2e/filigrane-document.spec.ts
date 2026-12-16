@@ -99,6 +99,7 @@ test('image PNG : reste un PNG, aperçu mis à jour par les réglages au clavier
   const before = await preview.evaluate((c: HTMLCanvasElement) => c.toDataURL());
 
   // Réglages au clavier : flèches sur les curseurs et les groupes de boutons radio.
+  await page.getByText('Apparence du filigrane').click();
   const angle = page.getByLabel(/^Angle/);
   await angle.focus();
   await page.keyboard.press('ArrowRight');
