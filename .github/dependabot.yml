@@ -5,8 +5,21 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Versions mineures et correctives groupées. Chaque version majeure arrive dans sa propre PR,
+      # pour qu'une seule incompatibilité ne bloque plus tout le lot.
       dependencies:
         patterns: ['*']
+        # Servis tels quels à un chemin versionné (vendor.ts, page des licences) : chaque mise à jour
+        # se fait à la main, dans sa propre PR.
+        exclude-patterns: ['libheif-js', 'pdfjs-dist']
+        update-types: ['minor', 'patch']
+    ignore:
+      # astro check refuse TypeScript 7 : rester en 6.x jusqu'à ce qu'il le prenne en charge.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      # Types alignés sur Node 24, la version de la CI et du champ engines.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:
