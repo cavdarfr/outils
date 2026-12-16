@@ -54,6 +54,7 @@ export default function Tool() {
     density: 'normal',
   });
   const [selection, setSelection] = useState<File[]>([]);
+  const [selected, setSelected] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview>({ status: 'none' });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const jobs = useFileJobs<Payload, Result>(createWorker);
@@ -74,42 +75,42 @@ export default function Tool() {
     invalidate();
   };
 
-  function changeSelection(update: (files: File[]) => File[]) {
+  function changeSelection(files: File[]) {
     if (jobs.busy) {
       setNotice('Traitement en cours : ajoutez ou retirez des fichiers une fois terminé.');
       return;
     }
     setNotice(null);
-    setSelection(update);
+    setSelection(files);
+    if (!selected || !files.includes(selected)) setSelected(files[0] ?? null);
     invalidate();
   }
 
   // Date du jour côté navigateur (la page est construite à l'avance).
   useEffect(() => set('text', `Copie le ${frenchDate(new Date())}`), []);
 
-  // Aperçu : rendu du premier fichier, chargé une fois par fichier, jamais pendant un traitement
+  // Aperçu : rendu du fichier choisi, chargé une fois par fichier, jamais pendant un traitement
   // (mémoire : l'image décodée de l'aperçu ne s'ajoute pas à celles du worker).
-  const first = selection[0];
   const previewFile = preview.status === 'none' ? null : preview.file;
   useEffect(() => {
-    if (!first) {
+    if (!selected) {
       setPreview({ status: 'none' });
       return;
     }
-    if (previewFile === first && preview.status !== 'loading') return;
-    setPreview({ status: 'loading', file: first });
+    if (previewFile === selected && preview.status !== 'loading') return;
+    setPreview({ status: 'loading', file: selected });
     if (jobs.busy) return; // repris à la fin du traitement
     // Annulation réelle quand la sélection change : lectures et rendu PDF arrêtés, décodage non lancé.
     const controller = new AbortController();
     const { signal } = controller;
     import('./preview')
-      .then(({ previewBase }) => previewBase(first, pixelBudget(isAppleMobile()), signal))
+      .then(({ previewBase }) => previewBase(selected, pixelBudget(isAppleMobile()), signal))
       .then(
-        (base) => !signal.aborted && setPreview({ status: 'ready', file: first, base }),
-        (error: unknown) => !signal.aborted && setPreview({ status: 'error', file: first, message: error instanceof Error ? error.message : String(error) }),
+        (base) => !signal.aborted && setPreview({ status: 'ready', file: selected, base }),
+        (error: unknown) => !signal.aborted && setPreview({ status: 'error', file: selected, message: error instanceof Error ? error.message : String(error) }),
       );
     return () => controller.abort();
-  }, [first, jobs.busy]);
+  }, [selected, jobs.busy]);
 
   // Filigrane redessiné sur l'aperçu à chaque réglage.
   useEffect(() => {
@@ -126,10 +127,11 @@ export default function Tool() {
 
   const lines = textLines(settings.text);
   const badChars = unencodableChars(settings.text);
-  const hasPdf = selection.some(looksLikePdf);
+  const hasPdf = selection.some(looksLikePdf) || (previewFile === selected && preview.status === 'ready' && preview.base.kind === 'pdf');
+  const preparing = !!selected && (previewFile !== selected || preview.status === 'loading');
 
   function apply() {
-    if (selection.length === 0 || lines.length === 0 || jobs.busy || preview.status === 'loading') return;
+    if (selection.length === 0 || lines.length === 0 || jobs.busy || preparing) return;
     const budget = pixelBudget(isAppleMobile());
     const snapshot = { ...settings };
     jobs.clear();
@@ -138,7 +140,7 @@ export default function Tool() {
       (file) => ({ file, settings: snapshot, pixelBudget: budget }),
       (file, res) => {
         if (res.kind === 'pdf') {
-          const notes = [`${res.pages} page${res.pages > 1 ? 's' : ''}`, formatBytes(res.blob.size)];
+          const notes = [`${res.pages} page${res.pages > 1 ? 's' : ''}`, formatBytes(res.blob.size), 'Le PDF peut conserver les images et leurs données GPS'];
           return { blob: res.blob, name: outputName(file.name, 'pdf'), detail: notes.join(' · ') };
         }
         const notes = [`${res.width} × ${res.height} px`, formatBytes(res.blob.size), metadataSummary(res.metadata, res.analyzed)];
@@ -152,7 +154,7 @@ export default function Tool() {
   return (
     <div class="tool filigrane">
       <Dropzone
-        onFiles={(files) => changeSelection((s) => [...s, ...files])}
+        onFiles={(files) => changeSelection([...selection, ...files])}
         accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.heic,.heif"
         title="Déposez vos documents ici"
         hint="ou touchez pour choisir · PDF, JPG, PNG, WebP"
@@ -166,15 +168,22 @@ export default function Tool() {
         Photo HEIC d’iPhone : si l’aperçu échoue, convertissez-la d’abord avec <a href="/heic-en-jpg">l’outil HEIC en JPG</a>.
       </p>
 
-      {selection.length > 0 && (
+      {selected && (
         <div class="selection">
-          <p>
-            <strong>
-              {selection.length} fichier{selection.length > 1 ? 's' : ''} sélectionné{selection.length > 1 ? 's' : ''}
-            </strong>{' '}
-            : {selection.map((f) => f.name).join(', ')}
-          </p>
-          <button type="button" class="button" onClick={() => changeSelection(() => [])} disabled={jobs.busy}>
+          <select
+            aria-label="Fichier à prévisualiser"
+            disabled={jobs.busy}
+            value={selection.indexOf(selected)}
+            onChange={(e) => setSelected(selection[Number(e.currentTarget.value)]!)}
+          >
+            {selection.map((file, i) => <option key={i} value={i}>{i + 1} / {selection.length} · {file.name}</option>)}
+          </select>
+          {selection.length > 1 && (
+            <button type="button" class="button" disabled={jobs.busy} onClick={() => changeSelection(selection.filter((file) => file !== selected))}>
+              Retirer
+            </button>
+          )}
+          <button type="button" class="button" onClick={() => changeSelection([])} disabled={jobs.busy}>
             Vider la sélection
           </button>
         </div>
@@ -243,15 +252,15 @@ export default function Tool() {
         </fieldset>
 
         <figure class="filigrane-preview">
-          {preview.status === 'none' && <p class="preview-empty">L’aperçu du premier fichier s’affichera ici.</p>}
-          {preview.status === 'loading' && <p class="preview-empty">{jobs.busy ? 'Aperçu après le traitement en cours…' : 'Préparation de l’aperçu…'}</p>}
-          {preview.status === 'error' && (
+          {!selected && <p class="preview-empty">L’aperçu du fichier choisi s’affichera ici.</p>}
+          {preparing && <p class="preview-empty">{jobs.busy ? 'Aperçu après le traitement en cours…' : 'Préparation de l’aperçu…'}</p>}
+          {selected && !preparing && preview.status === 'error' && (
             <p class="preview-empty warning" role="alert">
               {preview.message}
             </p>
           )}
-          {preview.status === 'ready' && <canvas ref={canvasRef} role="img" aria-label={`Aperçu du filigrane sur ${preview.file.name}`} data-testid="preview" />}
-          {preview.status === 'ready' && (
+          {selected && !preparing && preview.status === 'ready' && <canvas ref={canvasRef} role="img" aria-label={`Aperçu du filigrane sur ${preview.file.name}`} data-testid="preview" />}
+          {selected && !preparing && preview.status === 'ready' && (
             <figcaption>
               Aperçu : {preview.file.name}
               {preview.base.kind === 'pdf' ? ' (première page)' : ''}
@@ -265,7 +274,12 @@ export default function Tool() {
       </div>
 
       <div class="apply">
-        <button type="button" class="button primary" onClick={apply} disabled={selection.length === 0 || lines.length === 0 || jobs.busy || preview.status === 'loading'}>
+        {hasPdf && (
+          <p class="pdf-notice hint">
+            <strong>PDF</strong> · Le filigrane peut être retiré. Les images d’origine et leurs données GPS peuvent rester accessibles.
+          </p>
+        )}
+        <button type="button" class="button primary" onClick={apply} disabled={!selected || !lines.length || jobs.busy || preparing}>
           {jobs.busy ? 'Traitement…' : `Appliquer le filigrane${selection.length > 0 ? ` (${selection.length} fichier${selection.length > 1 ? 's' : ''})` : ''}`}
         </button>
         <p class="hint">Les fichiers d’origine ne sont pas modifiés : vous téléchargez une copie avec filigrane.</p>

@@ -1,0 +1,273 @@
+/* Outil pdf-pages : liste de fichiers, grille de pages, export. Reprend les variables de global.css. */
+.pdfp-section {
+  margin-top: 20px;
+}
+.pdfp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pdfp-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.pdfp .file .button.pdfp-icon {
+  min-width: 44px;
+  padding: 0;
+}
+.pdfp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.pdfp-grid {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  gap: 12px;
+}
+.pdfp-grid.dragging {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pdfp-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.pdfp-page.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.pdfp-page.dragged {
+  opacity: 0.45;
+}
+.pdfp-page.drop-before::before,
+.pdfp-page.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.pdfp-page.drop-before::before {
+  left: -8px;
+}
+.pdfp-page.drop-after::after {
+  right: -8px;
+}
+.pdfp-select {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+}
+.pdfp-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+}
+/* Cadre carré : l'image, ajustée à son plus grand côté, tient dans le cadre quelle que soit la rotation.
+   Positionnement absolu : Safari ne résout pas max-height en pourcentage dans une cellule à aspect-ratio. */
+.pdfp-thumb img {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: transform 0.15s;
+}
+.pdfp-thumb.rot-90 img {
+  transform: rotate(90deg);
+}
+.pdfp-thumb.rot-180 img {
+  transform: rotate(180deg);
+}
+.pdfp-thumb.rot-270 img {
+  transform: rotate(270deg);
+}
+.pdfp-placeholder {
+  display: grid;
+  place-items: center;
+  width: 70%;
+  height: 90%;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+.pdfp-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pdfp-caption input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.pdfp-number {
+  font-weight: 700;
+}
+.pdfp-origin {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.pdfp-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+}
+.pdfp-mini,
+.pdfp-handle {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.pdfp-mini:hover {
+  border-color: var(--accent);
+}
+.pdfp-mini:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.pdfp-handle {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-style: dashed;
+}
+.pdfp-output {
+  margin: 20px 0 0;
+  align-items: flex-start;
+}
+.pdfp-output legend {
+  margin-bottom: 6px;
+}
+.pdfp-ranges {
+  flex: 1 1 240px;
+}
+.pdfp-ranges input {
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.pdfp-ranges input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.pdfp-ranges .hint {
+  margin: 0;
+}
+.pdfp-error {
+  color: var(--danger);
+}
+.pdfp-create {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pdfp-thumb img {
+    transition: none;
+  }
+}
+
+.pdfp-notice {
+  margin-block: 16px;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--danger);
+  font-size: .9rem;
+}
+.pdfp-shortcuts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 52px;
+  margin-top: 6px;
+  background: var(--surface);
+  font-size: .9rem;
+}
+.pdfp-shortcuts a, .pdfp-create a { padding-block: 10px; }
+.pdfp-output { scroll-margin-top: 100px; min-width: 0; }
+@media (max-width: 767px) {
+  .pdfp.tool { padding: 14px; }
+  .pdfp .dropzone { min-height: 104px; padding: 12px; }
+  .pdfp .file { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .pdfp .thumb { display: none; }
+  .pdfp .file-info, .pdfp .results a { grid-column: 1 / -1; }
+  .pdfp .file-name, .pdfp .file-detail, .pdfp .button, .pdfp .pdfp-origin {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .pdfp .file-name { overflow: visible; }
+  .pdfp .file .pdfp-icon:only-of-type { grid-column: 3; }
+  .pdfp-shortcuts {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    border-bottom: 1px solid var(--line);
+    padding-block: 5px;
+  }
+  .pdfp-shortcuts .button { padding-inline: 8px; font-size: .85rem; }
+  .pdfp-grid { grid-template-columns: minmax(0, 1fr); }
+  .pdfp-page { min-width: 0; scroll-margin-top: 110px; }
+  .pdfp-select { flex-direction: row; align-items: center; gap: 14px; }
+  .pdfp-thumb { width: 84px; flex: none; }
+  .pdfp-caption { flex-wrap: wrap; }
+  .pdfp-origin { flex-basis: 100%; font-size: .875rem; }
+  .pdfp-mini, .pdfp-handle { width: 44px; height: 44px; flex: none; }
+  .pdfp-actions { flex-wrap: wrap; }
+  .pdfp-mini[data-action="delete"] { color: var(--danger); }
+  .pdfp-output .segmented { width: 100%; flex-direction: column; }
+  .pdfp-output .segmented label { min-height: 44px; text-align: center; }
+  .pdfp-ranges, .pdfp-ranges input { min-width: 0; }
+  .pdfp-create .button { width: 100%; }
+  .pdfp-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pdfp-toolbar .button { padding: 6px; font-size: .875rem; }
+}
