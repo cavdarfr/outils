@@ -10,6 +10,7 @@ export default defineConfig({
   integrations: [preact()],
   markdown: { syntaxHighlight: false },
   vite: {
+    optimizeDeps: { include: ['@cantoo/pdf-lib', 'pdfjs-dist/legacy/build/pdf.mjs', 'pdfjs-dist/legacy/build/pdf.worker.mjs'] },
     worker: { format: 'es' },
   },
   security: {

@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import { LIBHEIF_URL, LIBHEIF_VERSION } from '../tools/heic-en-jpg/vendor';
+import { PDFJS_ASSETS, PDFJS_VERSION } from '../tools/pdf-pages/vendor';
 
 // Sources exactes du binaire libheif-bundle.mjs servi (libheif-js 1.23.5 assemble la release v1.23.5 de
 // libheif-emscripten, compilée avec Emscripten 3.1.61 depuis libheif 413e2a8 et libde265 1.0.15). À revoir à
@@ -17,8 +18,15 @@ const libs = [
   { name: 'libheif', license: 'LGPL-3.0', url: 'https://github.com/strukturag/libheif', use: 'Décodage HEIC quand le navigateur ne le fait pas lui-même' },
   { name: 'libde265', license: 'LGPL-3.0', url: 'https://github.com/strukturag/libde265', use: 'Décodeur HEVC compilé avec libheif dans le même fichier' },
   { name: 'libheif-js', license: 'LGPL-3.0', url: 'https://github.com/catdad-experiments/libheif-js', use: 'Compilation de libheif pour le navigateur' },
-  { name: 'pdf-lib (fork @cantoo/pdf-lib)', license: 'MIT', url: 'https://github.com/cantoo-scribe/pdf-lib', use: 'Bibliothèque de lecture et d’écriture de PDF, chargée seulement par les outils PDF' },
-  { name: 'PDF.js (pdfjs-dist)', license: 'Apache-2.0', url: 'https://github.com/mozilla/pdf.js', use: 'Bibliothèque de rendu des pages PDF, chargée seulement par les outils PDF' },
+  { name: 'pdf-lib (fork @cantoo/pdf-lib)', license: 'MIT', url: 'https://github.com/cantoo-scribe/pdf-lib', use: 'Lecture et écriture des PDF' },
+  { name: 'PDF.js (pdfjs-dist)', license: 'Apache-2.0', url: 'https://github.com/mozilla/pdf.js', use: 'Miniatures et aperçu des documents PDF' },
+  { name: 'OpenJPEG', license: 'BSD-2-Clause', url: 'https://github.com/uclouvain/openjpeg', use: 'Décodage des images JPEG 2000 dans les PDF (module wasm de PDF.js)' },
+  { name: 'JBIG2 de PDFium', license: 'BSD-3-Clause', url: 'https://pdfium.googlesource.com/pdfium/', use: 'Décodage des images JBIG2 dans les PDF (module wasm de PDF.js)' },
+  { name: 'qcms', license: 'MIT', url: 'https://github.com/FirefoxGraphics/qcms', use: 'Gestion des couleurs dans les PDF (module wasm de PDF.js)' },
+  { name: 'Polices Foxit de PDFium', license: 'BSD-3-Clause', url: 'https://pdfium.googlesource.com/pdfium/', use: 'Affichage des polices standard non incorporées dans les PDF' },
+  { name: 'Polices Liberation', license: 'GPL-2.0 avec exception pour les polices', url: 'https://github.com/liberationfonts/liberation-fonts', use: 'Version 1.07.4. Affichage des polices Helvetica et Arial non incorporées dans les PDF' },
+  { name: 'CMap Adobe', license: 'BSD-3-Clause', url: 'https://github.com/adobe-type-tools/cmap-resources', use: 'Affichage du texte chinois, japonais et coréen dans les PDF' },
+  { name: 'Profil ICC CGATS001Compat', license: 'CC0-1.0', url: 'https://github.com/mozilla/pdf.js', use: 'Conversion des couleurs CMJN des PDF' },
   { name: 'fflate', license: 'MIT', url: 'https://github.com/101arrowz/fflate', use: 'Création des archives ZIP' },
   { name: 'Preact', license: 'MIT', url: 'https://github.com/preactjs/preact', use: 'Interface des outils' },
   { name: 'Astro', license: 'MIT', url: 'https://github.com/withastro/astro', use: 'Génération du site' },
@@ -39,4 +47,10 @@ const libs = [
   <ul>
     {libheifSources.map((l) => <li><a href={l.url}>{l.name}</a></li>)}
   </ul>
+  <p>
+    Pour afficher les pages PDF, PDF.js charge à la demande des fichiers du paquet npm pdfjs-dist {PDFJS_VERSION}, servis sans modification depuis <code>{PDFJS_ASSETS}</code> avec leurs licences : modules wasm (dossier <code>wasm/</code>), polices standard (<code>standard_fonts/</code>), CMap (<code>cmaps/</code>) et profil ICC (<code>iccs/</code>).
+  </p>
+  <p>
+    Les polices Liberation (<code>LiberationSans-*.ttf</code>) sont distribuées sous licence GPL-2.0 avec une exception pour les polices. Le site les sert sans aucune modification, chacune dans un fichier séparé, depuis <code>{PDFJS_ASSETS}standard_fonts/</code>, avec <a href={`${PDFJS_ASSETS}standard_fonts/LICENSE_LIBERATION`}>le texte de leur licence</a>. Il s'agit de la version 1.07.4. Ses sources (fichiers <code>.sfd</code>) sont archivées par Debian : <a href="https://deb.debian.org/debian/pool/main/f/fonts-liberation/fonts-liberation_1.07.4.orig.tar.gz">fonts-liberation_1.07.4.orig.tar.gz</a> (SHA-256 <code>ad98b7498dc2992f7f0868f79b65ce4a720a3acdb63ab3f1f1cb6881117a5406</code>). Le projet publie aujourd'hui des versions 2.x, sous une autre licence, sur <a href="https://github.com/liberationfonts/liberation-fonts">github.com/liberationfonts/liberation-fonts</a>. Elles ne servent qu'à dessiner les miniatures et les aperçus, dans votre navigateur, et ne sont jamais intégrées aux PDF produits.
+  </p>
 </Base>

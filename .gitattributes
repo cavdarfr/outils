@@ -1,0 +1,2 @@
+# Fichiers binaires : pas de diff texte ni de contrôle des espaces (les tables xref des PDF finissent par des espaces).
+*.pdf binary
