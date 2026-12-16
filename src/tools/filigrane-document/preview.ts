@@ -120,7 +120,18 @@ async function pdfBase(file: File, budget: PixelBudget, signal: AbortSignal): Pr
   // Annulation pendant la lecture du fichier : PDF.js n'est pas lancé.
   checkAborted(signal);
   // Images au-delà de la limite non décodées (16 Mpx sur iPhone et iPad, 64 Mpx ailleurs), canvas internes bornés.
-  const task = pdfjs.getDocument({ data, enableXfa: false, maxImageSize: budget.previewImage, canvasMaxAreaInBytes: budget.previewImage * 4 });
+  const assets = new URL(`/vendor/pdfjs-dist/${pdfjs.version}/`, location.origin).href;
+  const task = pdfjs.getDocument({
+    data,
+    enableXfa: false,
+    maxImageSize: budget.previewImage,
+    canvasMaxAreaInBytes: budget.previewImage * 4,
+    wasmUrl: `${assets}wasm/`,
+    cMapUrl: `${assets}cmaps/`,
+    standardFontDataUrl: `${assets}standard_fonts/`,
+    iccUrl: `${assets}iccs/`,
+    useWorkerFetch: true,
+  });
   // Annulation réelle : le chargement et le rendu de PDF.js (et son worker) sont arrêtés.
   const stop = () => void task.destroy();
   signal.addEventListener('abort', stop, { once: true });
@@ -137,6 +148,13 @@ async function pdfBase(file: File, budget: PixelBudget, signal: AbortSignal): Pr
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     // Annotations et champs dessinés sur la page, comme dans le PDF produit où ils sont aplatis.
     await page.render({ canvas, canvasContext: ctx, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE }).promise;
+    // PDF.js peut résoudre render() malgré un échec de décodage. Une image manquante
+    // est enregistrée comme objet nul et resterait invisible dans l’aperçu.
+    for (const objects of [page.objs, page.commonObjs]) {
+      for (const [, value] of objects) {
+        if (value === null) throw new Error('Aperçu incomplet. Une image du PDF est illisible. Vérifiez la copie avant de la partager.');
+      }
+    }
     return canvas;
   } finally {
     signal.removeEventListener('abort', stop);
@@ -151,7 +169,7 @@ export interface PreviewBase {
   transparent: boolean;
 }
 
-/** Rendu sans filigrane du premier fichier (image ou première page d'un PDF), réduit pour l'aperçu. */
+/** Rendu sans filigrane du fichier choisi (image ou première page d'un PDF), réduit pour l'aperçu. */
 export async function previewBase(file: File, budget: PixelBudget, signal: AbortSignal): Promise<PreviewBase> {
   // Même limite de taille que le traitement, avant toute lecture.
   assertInputSize(file.size, budget);

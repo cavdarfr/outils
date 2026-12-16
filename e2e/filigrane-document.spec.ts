@@ -390,3 +390,53 @@ test('aperçu PDF : image de 18 Mpx masquée et signalée sur iPhone, affichée 
     await expect(caption).not.toContainText(mention);
   }
 });
+
+async function pdfWithJpx(image: Uint8Array) {
+  const { PDFDocument, PDFName } = await import('@cantoo/pdf-lib');
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([320, 240]);
+  const img = doc.context.register(doc.context.stream(image, { Type: 'XObject', Subtype: 'Image', Width: 320, Height: 240, Filter: 'JPXDecode' }));
+  page.node.set(PDFName.of('Resources'), doc.context.obj({ XObject: { Im: img } }));
+  page.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream('q 320 0 0 240 0 0 cm /Im Do Q')));
+  return { name: 'motif.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await doc.save()) };
+}
+
+test('JPEG 2000 dans un PDF : motif coloré visible et limite GPS explicite avant export', async ({ page, baseURL }) => {
+  const guard = guardNetwork(page, baseURL!);
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles(await pdfWithJpx(await readFile('fixtures/motif.jp2')));
+  const preview = page.getByTestId('preview');
+  await expect(preview).toBeVisible({ timeout: 30_000 });
+  // Un canevas blanc avec seulement le filigrane gris ne doit pas satisfaire le test.
+  const colored = await preview.evaluate((c: HTMLCanvasElement) => {
+    const data = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i]! - data[i + 1]!) > 40) count++;
+    return count / (c.width * c.height);
+  });
+  expect(colored).toBeGreaterThan(0.25);
+  await expect(page.locator('.pdf-notice')).toContainText('GPS');
+  await guard.assertClean();
+});
+
+test('JPEG 2000 illisible : ne pas valider un aperçu vide', async ({ page }) => {
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles(await pdfWithJpx(new Uint8Array(32)));
+  await expect(page.locator('.filigrane-preview [role=alert]')).toContainText('Aperçu', { timeout: 30_000 });
+  await expect(page.getByTestId('preview')).toHaveCount(0);
+});
+
+test('le choix de l’aperçu conserve le lot, retirer un fichier invalide les résultats', async ({ page }) => {
+  await gotoTool(page, '/filigrane-document');
+  await page.getByTestId('file-input').setInputFiles([PDF, PNG]);
+  await expect(page.locator('figcaption')).toContainText('document-exemple.pdf', { timeout: 30_000 });
+  await page.getByRole('button', { name: /Appliquer le filigrane/ }).click();
+  await expect(page.locator('.results a')).toHaveCount(2, { timeout: 30_000 });
+  await page.getByLabel('Fichier à prévisualiser').selectOption('1');
+  await expect(page.locator('figcaption')).toContainText('exemple.png');
+  await expect(page.locator('.pdf-notice')).toBeVisible();
+  await expect(page.locator('.results a')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Retirer' }).click();
+  await expect(page.locator('.results a')).toHaveCount(0);
+  await expect(page.locator('figcaption')).toContainText('document-exemple.pdf');
+});
