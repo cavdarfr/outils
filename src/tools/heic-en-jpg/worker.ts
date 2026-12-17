@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
-import { MIME, fitWithin, isHeif, type OutputFormat } from './logic';
+import { MIME, type OutputFormat } from './logic';
 import { LIBHEIF_URL } from './vendor';
+import { drawOnCanvas, fitWithin, isHeif, tooLargeMessage } from '../../lib/image';
 import { serveJobs } from '../../lib/job-host';
 
 export interface ConvertPayload {
@@ -35,7 +36,9 @@ let libheifPromise: Promise<Libheif> | null = null;
 
 /** Charge libheif (WASM, environ 2 Mo) uniquement si le navigateur ne sait pas décoder le HEIC. */
 function loadLibheif(): Promise<Libheif> {
-  libheifPromise ??= (import(/* @vite-ignore */ LIBHEIF_URL) as Promise<{ default: LibheifFactory }>).then(async ({ default: factory }) => {
+  // Une URL absolue garde le module public intact en développement (Vite ajoute sinon ?import).
+  const url = new URL(LIBHEIF_URL, self.location.origin).href;
+  libheifPromise ??= (import(/* @vite-ignore */ url) as Promise<{ default: LibheifFactory }>).then(async ({ default: factory }) => {
     // Le rappel peut être appelé pendant l'appel à factory (WASM embarqué, instanciation synchrone).
     let lib: unknown;
     await new Promise<void>((resolve) => {
@@ -54,7 +57,7 @@ async function decodeWithLibheif(bytes: Uint8Array, budget: number): Promise<Ima
   try {
     const width = image.get_width();
     const height = image.get_height();
-    if (width * height > budget) throw new Error(tooLarge(width, height));
+    if (width * height > budget) throw new Error(tooLargeMessage(width, height));
     const data = new Uint8ClampedArray(width * height * 4);
     await new Promise<void>((resolve, reject) =>
       image.display({ data, width, height }, (result) => (result ? resolve() : reject(new Error('Décodage HEIC impossible.')))),
@@ -63,11 +66,6 @@ async function decodeWithLibheif(bytes: Uint8Array, budget: number): Promise<Ima
   } finally {
     for (const img of images) img.free();
   }
-}
-
-function tooLarge(width: number, height: number): string {
-  const mp = Math.round((width * height) / 1_000_000);
-  return `Image trop grande pour cet appareil (${mp} mégapixels). Utilisez un ordinateur pour cette image.`;
 }
 
 async function decode(file: File, budget: number): Promise<{ bitmap: ImageBitmap; decoder: 'natif' | 'libheif' }> {
@@ -84,18 +82,9 @@ async function convert(req: ConvertPayload): Promise<ConvertResult> {
   const { bitmap, decoder } = await decode(req.file, req.pixelBudget);
   try {
     // Le décodage natif a déjà eu lieu ; ce contrôle évite au moins d'allouer en plus le canvas de sortie.
-    if (bitmap.width * bitmap.height > req.pixelBudget) throw new Error(tooLarge(bitmap.width, bitmap.height));
+    if (bitmap.width * bitmap.height > req.pixelBudget) throw new Error(tooLargeMessage(bitmap.width, bitmap.height));
     const size = fitWithin(bitmap.width, bitmap.height, req.maxSide);
-    const canvas = new OffscreenCanvas(size.width, size.height);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas indisponible dans ce navigateur.');
-    if (req.format === 'jpeg') {
-      // Le JPG ne gère pas la transparence : fond blanc plutôt que noir.
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, size.width, size.height);
-    }
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(bitmap, 0, 0, size.width, size.height);
+    const { canvas } = drawOnCanvas(bitmap, size.width, size.height, req.format);
     const blob = await canvas.convertToBlob({ type: MIME[req.format], quality: req.quality });
     return { blob, width: size.width, height: size.height, decoder };
   } finally {

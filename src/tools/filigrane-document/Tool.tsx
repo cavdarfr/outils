@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import Dropzone from '../../components/Dropzone';
 import ResultList from '../../components/ResultList';
 import { formatBytes, isAppleMobile } from '../../lib/files';
+import { pixelBudget } from '../../lib/image';
 import { useFileJobs } from '../../lib/useFileJobs';
 import { drawWatermark } from './draw';
 import {
@@ -9,7 +10,6 @@ import {
   frenchDate,
   metadataSummary,
   outputName,
-  pixelBudget,
   textLines,
   unencodableChars,
   type Density,
@@ -115,14 +115,18 @@ export default function Tool() {
   // Filigrane redessiné sur l'aperçu à chaque réglage.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (preview.status !== 'ready' || !canvas) return;
-    const base = preview.base.canvas;
-    canvas.width = base.width;
-    canvas.height = base.height;
+    if (!canvas) return;
+    const base = preview.status === 'ready' ? preview.base.canvas : null;
+    canvas.width = base?.width ?? 780;
+    canvas.height = base?.height ?? 540;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.drawImage(base, 0, 0);
-    drawWatermark(ctx, base.width, base.height, settings);
+    if (base) ctx.drawImage(base, 0, 0);
+    else {
+      ctx.fillStyle = '#fffefa';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    drawWatermark(ctx, canvas.width, canvas.height, settings);
   }, [preview, settings]);
 
   const lines = textLines(settings.text);
@@ -153,49 +157,37 @@ export default function Tool() {
 
   return (
     <div class="tool filigrane">
-      <Dropzone
-        onFiles={(files) => changeSelection([...selection, ...files])}
-        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.heic,.heif"
-        title="Déposez vos documents ici"
-        hint="ou touchez pour choisir · PDF, JPG, PNG, WebP"
-      />
-      {notice && (
-        <p class="warning" role="status">
-          {notice}
-        </p>
-      )}
-      <p class="hint">
-        Photo HEIC d’iPhone : si l’aperçu échoue, convertissez-la d’abord avec <a href="/heic-en-jpg">l’outil HEIC en JPG</a>.
-      </p>
-
-      {selected && (
-        <div class="selection">
-          <select
-            aria-label="Fichier à prévisualiser"
-            disabled={jobs.busy}
-            value={selection.indexOf(selected)}
-            onChange={(e) => setSelected(selection[Number(e.currentTarget.value)]!)}
-          >
-            {selection.map((file, i) => <option key={i} value={i}>{i + 1} / {selection.length} · {file.name}</option>)}
-          </select>
-          {selection.length > 1 && (
-            <button type="button" class="button" disabled={jobs.busy} onClick={() => changeSelection(selection.filter((file) => file !== selected))}>
-              Retirer
-            </button>
-          )}
-          <button type="button" class="button" onClick={() => changeSelection([])} disabled={jobs.busy}>
-            Vider la sélection
-          </button>
-        </div>
-      )}
-
       <div class="filigrane-layout">
+        <div class="source">
+          <Dropzone
+            onFiles={(files) => changeSelection([...selection, ...files])}
+            accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.heic,.heif"
+            title={selection.length ? 'Ajouter des documents' : 'Choisir des documents'}
+            hint="PDF, JPG, PNG ou WebP"
+          />
+          {notice && <p class="warning" role="status">{notice}</p>}
+          {selected && (
+            <div class="selection">
+              <select aria-label="Fichier à prévisualiser" disabled={jobs.busy} value={selection.indexOf(selected)}
+                onChange={(e) => setSelected(selection[Number(e.currentTarget.value)]!)}>
+                {selection.map((file, i) => <option key={i} value={i}>{i + 1} / {selection.length} · {file.name}</option>)}
+              </select>
+              {selection.length > 1 && (
+                <button type="button" class="button" disabled={jobs.busy} onClick={() => changeSelection(selection.filter((file) => file !== selected))}>
+                  Retirer
+                </button>
+              )}
+              <button type="button" class="reset" onClick={() => changeSelection([])} disabled={jobs.busy}>Vider la sélection</button>
+            </div>
+          )}
+        </div>
+
         <fieldset class="options filigrane-options" disabled={jobs.busy}>
-          <legend class="visually-hidden">Réglages du filigrane</legend>
+          <legend class="visually-hidden">Texte de la copie</legend>
           <label class="option option-text">
             <span class="option-label">Texte du filigrane</span>
             <textarea
-              rows={3}
+              rows={2}
               maxLength={MAX_TEXT_LENGTH}
               value={settings.text}
               aria-describedby="filigrane-text-hint"
@@ -203,60 +195,27 @@ export default function Tool() {
             />
           </label>
           <p class="hint" id="filigrane-text-hint">
-            Exemple : « Copie pour l’agence X, le JJ/MM/AAAA – dossier de location ». Nommer le destinataire et l’usage limite la réutilisation de la copie. Retour à la ligne possible.
+            Précisez le destinataire et l’usage, par exemple « Pour l’agence du Parc, dossier de location ».
           </p>
           {badChars.length > 0 && (
             <p class="warning" role="alert">
               {hasPdf ? 'Ces caractères ne peuvent pas être écrits dans un PDF' : 'Ces caractères ne pourront pas être écrits dans un PDF'} : {badChars.join(' ')}
             </p>
           )}
-          <label class="option">
-            <span class="option-label">Opacité {Math.round(settings.opacity * 100)} %</span>
-            <input type="range" min={0.1} max={0.8} step={0.05} value={settings.opacity} onInput={(e) => set('opacity', Number((e.target as HTMLInputElement).value))} />
-          </label>
-          <label class="option">
-            <span class="option-label">Taille {String(settings.sizePercent).replace('.', ',')} %</span>
-            <input type="range" min={2} max={15} step={0.5} value={settings.sizePercent} onInput={(e) => set('sizePercent', Number((e.target as HTMLInputElement).value))} />
-          </label>
-          <label class="option">
-            <span class="option-label">Angle {settings.angle}°</span>
-            <input type="range" min={-90} max={90} step={5} value={settings.angle} onInput={(e) => set('angle', Number((e.target as HTMLInputElement).value))} />
-          </label>
-          <div class="option">
-            <span class="option-label" id="filigrane-color-label">
-              Couleur
-            </span>
-            <div class="segmented" role="radiogroup" aria-labelledby="filigrane-color-label">
-              {COLORS.map((c) => (
-                <label key={c.value} class={settings.color === c.value ? 'active' : ''}>
-                  <input type="radio" name="filigrane-color" value={c.value} checked={settings.color === c.value} onChange={() => set('color', c.value)} />
-                  <span class={`swatch ${c.className}`} aria-hidden="true" />
-                  {c.label}
-                </label>
-              ))}
-            </div>
-          </div>
-          <div class="option">
-            <span class="option-label" id="filigrane-density-label">
-              Répétition
-            </span>
-            <div class="segmented" role="radiogroup" aria-labelledby="filigrane-density-label">
-              {DENSITIES.map((d) => (
-                <label key={d.value} class={settings.density === d.value ? 'active' : ''}>
-                  <input type="radio" name="filigrane-density" value={d.value} checked={settings.density === d.value} onChange={() => set('density', d.value)} />
-                  {d.label}
-                </label>
-              ))}
-            </div>
-          </div>
         </fieldset>
 
         <figure class="filigrane-preview">
-          {!selected && <p class="preview-empty">L’aperçu du fichier choisi s’affichera ici.</p>}
+          {!selected && (
+            <>
+              <canvas ref={canvasRef} role="img" aria-label="Exemple de filigrane sur papier vierge" />
+              <figcaption>Exemple sur papier vierge</figcaption>
+            </>
+          )}
           {preparing && <p class="preview-empty">{jobs.busy ? 'Aperçu après le traitement en cours…' : 'Préparation de l’aperçu…'}</p>}
           {selected && !preparing && preview.status === 'error' && (
             <p class="preview-empty warning" role="alert">
               {preview.message}
+              {preview.message.includes('HEIC') && <> <a href="/heic-en-jpg">Convertir en JPG</a></>}
             </p>
           )}
           {selected && !preparing && preview.status === 'ready' && <canvas ref={canvasRef} role="img" aria-label={`Aperçu du filigrane sur ${preview.file.name}`} data-testid="preview" />}
@@ -267,22 +226,68 @@ export default function Tool() {
               {preview.base.transparent ? ' · damier : zones transparentes conservées' : ''}
               {preview.base.kind === 'pdf' && isAppleMobile()
                 ? ' · sur cet appareil, les images de plus de 16 mégapixels ne sont pas montrées dans l’aperçu ; elles sont conservées dans le PDF produit'
-                : ''}
+                : preview.base.kind === 'pdf' ? ' · Les images de plus de 64 mégapixels ne sont pas affichées.' : ''}
             </figcaption>
           )}
         </figure>
-      </div>
 
-      <div class="apply">
-        {hasPdf && (
-          <p class="pdf-notice hint">
-            <strong>PDF</strong> · Le filigrane peut être retiré. Les images d’origine et leurs données GPS peuvent rester accessibles.
-          </p>
-        )}
-        <button type="button" class="button primary" onClick={apply} disabled={!selected || !lines.length || jobs.busy || preparing}>
-          {jobs.busy ? 'Traitement…' : `Appliquer le filigrane${selection.length > 0 ? ` (${selection.length} fichier${selection.length > 1 ? 's' : ''})` : ''}`}
-        </button>
-        <p class="hint">Les fichiers d’origine ne sont pas modifiés : vous téléchargez une copie avec filigrane.</p>
+        <details class="appearance">
+          <summary>Apparence du filigrane</summary>
+          <fieldset class="options filigrane-options" disabled={jobs.busy}>
+            <legend class="visually-hidden">Réglages du filigrane</legend>
+            <label class="option">
+              <span class="option-label">Opacité {Math.round(settings.opacity * 100)} %</span>
+              <input type="range" min={0.1} max={0.8} step={0.05} value={settings.opacity} onInput={(e) => set('opacity', Number((e.target as HTMLInputElement).value))} />
+            </label>
+            <label class="option">
+              <span class="option-label">Taille {String(settings.sizePercent).replace('.', ',')} %</span>
+              <input type="range" min={2} max={15} step={0.5} value={settings.sizePercent} onInput={(e) => set('sizePercent', Number((e.target as HTMLInputElement).value))} />
+            </label>
+            <label class="option">
+              <span class="option-label">Angle {settings.angle}°</span>
+              <input type="range" min={-90} max={90} step={5} value={settings.angle} onInput={(e) => set('angle', Number((e.target as HTMLInputElement).value))} />
+            </label>
+            <div class="option">
+              <span class="option-label" id="filigrane-color-label">
+                Couleur
+              </span>
+              <div class="segmented" role="radiogroup" aria-labelledby="filigrane-color-label">
+                {COLORS.map((c) => (
+                  <label key={c.value} class={settings.color === c.value ? 'active' : ''}>
+                    <input type="radio" name="filigrane-color" value={c.value} checked={settings.color === c.value} onChange={() => set('color', c.value)} />
+                    <span class={`swatch ${c.className}`} aria-hidden="true" />
+                    {c.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div class="option">
+              <span class="option-label" id="filigrane-density-label">
+                Répétition
+              </span>
+              <div class="segmented" role="radiogroup" aria-labelledby="filigrane-density-label">
+                {DENSITIES.map((d) => (
+                  <label key={d.value} class={settings.density === d.value ? 'active' : ''}>
+                    <input type="radio" name="filigrane-density" value={d.value} checked={settings.density === d.value} onChange={() => set('density', d.value)} />
+                    {d.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </fieldset>
+        </details>
+
+        <div class="apply">
+          {hasPdf && (
+            <p class="pdf-notice">
+              <strong>PDF</strong> · Le filigrane peut être retiré. Les images d’origine et leurs données GPS peuvent rester accessibles.
+            </p>
+          )}
+          <button type="button" class="button primary" onClick={apply} disabled={!selected || !lines.length || jobs.busy || preparing}>
+            {jobs.busy ? 'Traitement…' : `Appliquer le filigrane${selection.length > 0 ? ` (${selection.length} fichier${selection.length > 1 ? 's' : ''})` : ''}`}
+          </button>
+          <p class="hint">Vous téléchargez une copie. L’original reste intact.</p>
+        </div>
       </div>
 
       <ResultList

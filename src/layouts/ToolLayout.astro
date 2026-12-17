@@ -1,6 +1,5 @@
 ---
 import Base from './Base.astro';
-import PrivacyNote from '../components/PrivacyNote.astro';
 import { getTool } from '../tools/registry';
 
 interface Props {
@@ -13,9 +12,9 @@ const tool = getTool(Astro.props.slug);
   <nav class="crumbs" aria-label="Fil d'Ariane"><a href="/">Tous les outils</a></nav>
   <h1>{tool.title}</h1>
   <p class="lead">{tool.description}</p>
-  <PrivacyNote />
   <slot />
-  <section class="help">
+  <details class="help">
+    <summary>Mode d’emploi et questions fréquentes</summary>
     <slot name="help" />
-  </section>
+  </details>
 </Base>

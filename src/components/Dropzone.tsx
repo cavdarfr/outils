@@ -39,7 +39,7 @@ export default function Dropzone({ onFiles, accept, title = 'Déposez vos fichie
         }}
       />
       <span class="dropzone-title">{title}</span>
-      <span class="dropzone-hint">{hint}</span>
+      <span class="dropzone-hint">{hint}<span class="dropzone-desktop"> · ou glisser ici</span></span>
     </label>
   );
 }

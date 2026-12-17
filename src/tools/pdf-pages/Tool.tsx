@@ -435,8 +435,8 @@ export default function Tool() {
       <Dropzone
         onFiles={addFiles}
         accept="application/pdf,.pdf"
-        title="Déposez vos PDF ici"
-        hint={budget ? `ou touchez pour choisir · jusqu'à ${megabytes(budget)} de PDF en entrée sur cet appareil` : 'ou touchez pour choisir'}
+        title={docs.length ? 'Ajouter des PDF' : 'Choisir des PDF'}
+        hint={budget ? `PDF, jusqu'à ${megabytes(budget)} en entrée sur cet appareil` : 'PDF'}
       />
 
       {budget !== null && isAppleMobile() && (
