@@ -21,7 +21,15 @@ export default function Tool() {
   const [maxSide, setMaxSide] = useState<number | null>(null);
   const jobs = useFileJobs<ConvertPayload, ConvertResult>(createWorker);
 
-  function addFiles(files: File[]) {
+  const settings = { format, quality, maxSide };
+  const [applied, setApplied] = useState(settings);
+  const [mixed, setMixed] = useState(false);
+  const changed = applied.format !== format || applied.quality !== quality || applied.maxSide !== maxSide;
+
+  function addFiles(files: File[], replace = false) {
+    if (replace) jobs.clear();
+    setMixed(!replace && jobs.items.length > 0 && (mixed || changed));
+    setApplied(settings);
     const budget = pixelBudget(isAppleMobile());
     jobs.process(
       files,
@@ -35,7 +43,7 @@ export default function Tool() {
   }
 
   return (
-    <div class="tool">
+    <div class="tool converter">
       <fieldset class="options">
         <legend class="visually-hidden">Options de conversion</legend>
         <div class="option">
@@ -85,10 +93,17 @@ export default function Tool() {
       <Dropzone
         onFiles={addFiles}
         accept="image/*,.heic,.heif,.avif,.webp"
-        title="Déposez vos images ici"
-        hint="ou touchez pour choisir · HEIC, WebP, AVIF, PNG, JPG"
+        title="Choisir des images"
+        hint="HEIC, WebP, AVIF, PNG ou JPG"
       />
-      <p class="hint">Les réglages s'appliquent aux images ajoutées ensuite.</p>
+      {jobs.items.length > 0 && (changed || mixed) ? (
+        <div class="reconvert">
+          <p>Les nouveaux réglages s’appliquent aux prochaines images. Les résultats existants restent inchangés.</p>
+          <button type="button" class="button" disabled={jobs.busy || jobs.zipping} onClick={() => addFiles(jobs.items.map((item) => item.file), true)}>
+            Reconvertir le lot
+          </button>
+        </div>
+      ) : <p class="hint">Conversion automatique dès l’ajout des images.</p>}
 
       <ResultList
         items={jobs.items}

@@ -35,7 +35,9 @@ let libheifPromise: Promise<Libheif> | null = null;
 
 /** Charge libheif (WASM, environ 2 Mo) uniquement si le navigateur ne sait pas décoder le HEIC. */
 function loadLibheif(): Promise<Libheif> {
-  libheifPromise ??= (import(/* @vite-ignore */ LIBHEIF_URL) as Promise<{ default: LibheifFactory }>).then(async ({ default: factory }) => {
+  // Une URL absolue garde le module public intact en développement (Vite ajoute sinon ?import).
+  const url = new URL(LIBHEIF_URL, self.location.origin).href;
+  libheifPromise ??= (import(/* @vite-ignore */ url) as Promise<{ default: LibheifFactory }>).then(async ({ default: factory }) => {
     // Le rappel peut être appelé pendant l'appel à factory (WASM embarqué, instanciation synchrone).
     let lib: unknown;
     await new Promise<void>((resolve) => {
