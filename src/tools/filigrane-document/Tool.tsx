@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import Dropzone from '../../components/Dropzone';
 import ResultList from '../../components/ResultList';
 import { formatBytes, isAppleMobile } from '../../lib/files';
+import { pixelBudget } from '../../lib/image';
 import { useFileJobs } from '../../lib/useFileJobs';
 import { drawWatermark } from './draw';
 import {
@@ -9,7 +10,6 @@ import {
   frenchDate,
   metadataSummary,
   outputName,
-  pixelBudget,
   textLines,
   unencodableChars,
   type Density,

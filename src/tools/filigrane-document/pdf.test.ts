@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, degrees } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
-import { imageDimensions, readMetadata, type WatermarkSettings } from './logic';
+import { imageDimensions } from '../../lib/image';
+import { readMetadata, type WatermarkSettings } from './logic';
 import { PDF_ERRORS, watermarkPdf } from './pdf';
 
 const settings: WatermarkSettings = {
