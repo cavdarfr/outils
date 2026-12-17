@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { pixelBudget } from './logic';
+import { pixelBudget } from '../../lib/image';
 import { previewBase } from './preview';
 
 /** Fichier dont chaque lecture est comptée ; `onRead` peut déclencher l'annulation. */

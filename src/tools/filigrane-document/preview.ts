@@ -1,4 +1,5 @@
-import { ANIMATED, HEADER_BYTES, assertInputSize, assertWithinBudget, detectKind, scanImageChunks, tooLargeMessage, type InputKind, type PixelBudget } from './logic';
+import { HEADER_BYTES, assertInputSize, assertWithinBudget, scanImageChunks, tooLargeMessage, type PixelBudget } from '../../lib/image';
+import { ANIMATED, detectKind, type InputKind } from './logic';
 
 /** Plus grand côté de l'aperçu, en pixels. */
 const PREVIEW_SIDE = 900;

@@ -1,23 +1,21 @@
 /// <reference lib="webworker" />
 import { serveJobs } from '../../lib/job-host';
-import { drawWatermark } from './draw';
 import {
-  ANIMATED,
   HEADER_BYTES,
-  IMAGE_MIME,
   assertInputSize,
   assertWithinBudget,
-  detectKind,
+  decodeOriented,
+  drawOnCanvas,
+  encodeCanvas,
   fitPixels,
-  outputFormat,
-  readMetadata,
   scanImageChunks,
   tooLargeMessage,
   type ImageFormat,
   type ImageMetadata,
   type PixelBudget,
-  type WatermarkSettings,
-} from './logic';
+} from '../../lib/image';
+import { drawWatermark } from './draw';
+import { ANIMATED, detectKind, outputFormat, readMetadata, type WatermarkSettings } from './logic';
 
 export interface Payload {
   file: File;
@@ -46,14 +44,6 @@ export const ERRORS = {
   heic: 'Ce navigateur ne lit pas le HEIC : convertissez d’abord la photo en JPG avec l’outil « Convertir HEIC » (/heic-en-jpg).',
   image: 'Image illisible ou endommagée.',
 } as const;
-
-/**
- * Décode en appliquant l'orientation EXIF (comportement par défaut des navigateurs actuels).
- * Un navigateur qui ne connaît pas l'option `from-image` la refuse : nouvel essai sans option.
- */
-function decodeOriented(file: File): Promise<ImageBitmap> {
-  return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
-}
 
 async function processPdf(file: File, settings: WatermarkSettings): Promise<Result> {
   // pdf-lib (environ 1 Mo) n'est chargé qu'au premier PDF.
@@ -94,24 +84,13 @@ async function processImage(file: File, header: Uint8Array, kind: 'jpeg' | 'png'
     // Canvas de sortie borné (limite de surface de Safari iOS) : l'image est réduite si besoin.
     const { width, height } = fitPixels(bitmap.width, bitmap.height, req.pixelBudget.output);
     const format = outputFormat(kind) as ImageFormat;
-    const canvas = new OffscreenCanvas(width, height);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas indisponible dans ce navigateur.');
-    if (format === 'jpeg') {
-      // Le JPG ne gère pas la transparence : fond blanc plutôt que noir.
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, width, height);
-    }
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(bitmap, 0, 0, width, height);
+    const { canvas, ctx } = drawOnCanvas(bitmap, width, height, format);
     const reduced = width !== bitmap.width || height !== bitmap.height;
     bitmap.close();
     drawWatermark(ctx, width, height, req.settings);
     // Réencodage : les métadonnées (EXIF, GPS, XMP) de l'original ne sont pas recopiées.
-    let blob = await canvas.convertToBlob({ type: IMAGE_MIME[format], quality: 0.92 });
     // Safari n'encode pas le WebP et renvoie un PNG à la place : le nom suit le format réel.
-    const actual = (Object.entries(IMAGE_MIME).find(([, mime]) => mime === blob.type)?.[0] ?? 'png') as ImageFormat;
-    if (blob.type !== IMAGE_MIME[actual]) blob = new Blob([blob], { type: IMAGE_MIME[actual] });
+    const { blob, format: actual } = await encodeCanvas(canvas, format, 0.92);
     return { kind: 'image', blob, format: actual, width, height, reduced, metadata, analyzed: kind !== 'heif', fallback: actual !== format };
   } finally {
     bitmap.close();
