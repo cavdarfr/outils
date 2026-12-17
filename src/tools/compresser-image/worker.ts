@@ -13,7 +13,7 @@ import {
   type PixelBudget,
 } from '../../lib/image';
 import { serveJobs } from '../../lib/job-host';
-import { MIN_SIDE, fitWeight, startSize, weightLabel, type Attempt } from './logic';
+import { fitWeight, startSize, weightError, type Attempt } from './logic';
 
 export interface Payload {
   file: File;
@@ -46,11 +46,6 @@ export const ERRORS = {
   animated: 'Image animée non prise en charge : la compression ne garderait que la première image.',
   webp: 'Ce navigateur ne sait pas enregistrer en WebP : choisissez JPG ou PNG.',
 } as const;
-
-export function weightError(maxBytes: number, format: ImageFormat): string {
-  const advice = format === 'jpeg' ? 'Choisissez un poids plus élevé.' : 'Choisissez un poids plus élevé, ou le JPG.';
-  return `Impossible de passer sous ${weightLabel(maxBytes)}, même réduite à ${MIN_SIDE} px de côté : aucun fichier produit. ${advice}`;
-}
 
 /** Traitement d'une image (exporté pour les tests). */
 export async function compress(req: Payload): Promise<Result> {

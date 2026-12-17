@@ -110,7 +110,7 @@ test('poids maximal impossible à tenir : échec, rien à télécharger', async 
   await page.getByTestId('file-input').setInputFiles({ name: 'bruit.png', mimeType: 'image/png', buffer: noisePng(400, 400, { alpha: true }) });
   const item = page.locator('.file').first();
   await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 60_000 });
-  await expect(item.locator('.file-detail')).toContainText('Impossible de passer sous 200 Ko, même réduite à 256 px de côté');
+  await expect(item.locator('.file-detail')).toContainText('Impossible de passer sous 200 Ko, même à 256 px de côté ou moins');
   await expect(item.getByRole('link', { name: /^Télécharger/ })).toHaveCount(0);
 });
 

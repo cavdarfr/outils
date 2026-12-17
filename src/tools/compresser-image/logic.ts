@@ -128,6 +128,12 @@ async function refineQuality<B extends { size: number }>(
   return best;
 }
 
+/** Message d'échec du poids maximal, juste aussi pour une image déjà plus petite que MIN_SIDE (jamais agrandie). */
+export function weightError(maxBytes: number, format: ImageFormat): string {
+  const advice = format === 'jpeg' ? 'Choisissez un poids plus élevé.' : 'Choisissez un poids plus élevé, ou le JPG.';
+  return `Impossible de passer sous ${weightLabel(maxBytes)}, même à ${MIN_SIDE} px de côté ou moins : aucun fichier produit. ${advice}`;
+}
+
 /* ------------------------------------------------------------------ */
 /* Affichage                                                           */
 /* ------------------------------------------------------------------ */

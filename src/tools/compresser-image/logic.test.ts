@@ -9,6 +9,7 @@ import {
   resultDetail,
   startSize,
   weightChange,
+  weightError,
   weightLabel,
   type Attempt,
 } from './logic';
@@ -130,6 +131,19 @@ describe('poids maximal', () => {
     // Au plus deux encodages par tour, et au moins 10 % de côté en moins à chaque tour.
     expect(e.attempts.length).toBeLessThanOrEqual(2 * Math.ceil(Math.log(MIN_SIDE / 100_000) / Math.log(0.9)) + 2);
     expect(Math.max(e.attempts.at(-1)!.width, e.attempts.at(-1)!.height)).toBe(MIN_SIDE);
+  });
+
+  it('image déjà plus petite que le côté minimal : échec sans agrandissement, message juste', async () => {
+    const e = encoder(lossy);
+    expect(await fitWeight({ width: 200, height: 100, quality: 0.8 }, true, 10, e.encode)).toBeNull();
+    expect(e.attempts.map((a) => [a.width, a.height, a.quality])).toEqual([[200, 100, 0.8], [200, 100, QUALITY_FLOOR]]);
+    expect(weightError(200_000, 'png')).toBe(
+      'Impossible de passer sous 200 Ko, même à 256 px de côté ou moins : aucun fichier produit. Choisissez un poids plus élevé, ou le JPG.',
+    );
+    expect(weightError(500_000, 'webp')).toMatch(/sous 500 Ko,.*ou le JPG\.$/);
+    expect(weightError(2_000_000, 'jpeg')).toBe(
+      'Impossible de passer sous 2 Mo, même à 256 px de côté ou moins : aucun fichier produit. Choisissez un poids plus élevé.',
+    );
   });
 });
 
