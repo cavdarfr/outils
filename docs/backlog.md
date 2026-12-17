@@ -9,7 +9,7 @@ Plan complet : voir `PLAN.md` hors dépôt (revue du 2026-11-20). Statuts : idé
 | PDF : fusion, découpe, rotation, réordonnancement, suppression de pages | 1 | en ligne |
 | Emoji animés Slack/Discord | 1 | prévu |
 | Supprimer les EXIF/GPS d'une photo (reprend la logique EXIF du filigrane, extraite dans `src/lib/` à ce 2e usage) | 1 | prévu |
-| Compresser et redimensionner des images (`/compresser-image`, avec poids maximal ; chaîne d'images extraite d'abord dans `src/lib/` ; promesse dans `PLAN.md`) | 1 | prévu |
+| Compresser et redimensionner des images (`/compresser-image`, avec poids maximal ; chaîne d'images extraite d'abord dans `src/lib/` ; promesse dans `PLAN.md`) | 1 | en cours |
 | Photo d'identité au format réglementaire + planche 10×15 | 2 | idée (prototype dans `labs/` d'abord) |
 | Mini-jeux sous `/jeux/` | 3 | idée |
 | Générateur de mèmes (modèles libres de droits) | 3 | idée |

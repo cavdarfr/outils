@@ -1,0 +1,33 @@
+---
+import ToolLayout from '../layouts/ToolLayout.astro';
+import Tool from '../tools/compresser-image/Tool';
+---
+
+<ToolLayout slug="compresser-image">
+  <Tool client:load />
+  <Fragment slot="help">
+    <h2>Comment ça marche</h2>
+    <ol>
+      <li>Choisissez le format, la qualité, une taille maximale et, si un site impose une limite, un poids maximal.</li>
+      <li>Déposez vos images. La compression démarre aussitôt. Pour changer les réglages, modifiez-les puis choisissez « Recompresser le lot ».</li>
+      <li>Comparez le poids avant et après, puis téléchargez chaque image, ou tout le lot dans un fichier ZIP.</li>
+    </ol>
+    <h2>Questions fréquentes</h2>
+    <h3>Mes images sont-elles envoyées sur un serveur ?</h3>
+    <p>Non. La compression se fait dans votre navigateur. Le code ne contient aucun envoi, le site est statique (sans serveur capable de recevoir un fichier) et sa politique de sécurité bloque les connexions vers d'autres domaines. Le code est public et vérifiable.</p>
+    <h3>Qu'arrive-t-il à mon image ?</h3>
+    <p>Elle est réencodée en JPG, en WebP ou en PNG, avec la qualité et la taille choisies. Elle est réduite, jamais agrandie ni recadrée : les proportions sont gardées, et la photo reste à l'endroit (son orientation est appliquée). Aucune métadonnée n'est recopiée : les données EXIF, dont la position GPS et le modèle d'appareil, et le XMP disparaissent.</p>
+    <h3>Comment fonctionne le poids maximal ?</h3>
+    <p>L'outil baisse d'abord la qualité (en JPG et en WebP), jusqu'à 50 %, puis la taille, jusqu'à passer sous la limite. Le résultat indique ce qui a été abaissé. L'image n'est jamais réduite sous 256 pixels de côté : si elle dépasse encore la limite à cette taille, ou à sa taille d'origine si elle est plus petite, elle est marquée en échec et rien n'est proposé au téléchargement. Ici, 1 Mo vaut 1 000 000 octets, un peu moins que les 1 048 576 octets comptés par certains sites : le fichier passe dans les deux cas.</p>
+    <h3>Pourquoi mon image est-elle plus lourde qu'avant ?</h3>
+    <p>Une image déjà très compressée peut grossir une fois réencodée. Un PNG n'est pas optimisé : son poids baisse surtout quand sa taille baisse. Le résultat le signale. Gardez alors l'original, ou choisissez une qualité plus basse, le JPG ou une taille plus petite.</p>
+    <h3>JPG, WebP ou PNG ?</h3>
+    <p>JPG pour les photos : accepté partout. WebP : plus léger à qualité égale, mais refusé par certains sites ; certains navigateurs, dont Safari, ne savent pas l'enregistrer, et l'option n'est alors pas proposée. PNG pour les captures d'écran, les logos et la transparence : sans perte, mais plus lourd.</p>
+    <h3>Les couleurs et la transparence sont-elles gardées ?</h3>
+    <p>Le profil de couleur n'est pas gardé : les photos d'iPhone en Display P3 passent en sRGB, et des couleurs très saturées peuvent légèrement changer. Le JPG ne gère pas la transparence : elle devient un fond blanc. Choisissez le PNG ou le WebP pour la garder.</p>
+    <h3>Mon image sera-t-elle acceptée par le site ?</h3>
+    <p>L'outil garantit un poids et des dimensions, rien d'autre. Il ne vérifie pas les autres exigences d'un site ou d'une administration (cadrage, fond, format de photo d'identité, etc.).</p>
+    <h3>Quelles images sont refusées ?</h3>
+    <p>Les formats acceptés sont le JPG, le PNG, le WebP et le HEIC si votre navigateur le lit (Safari) ; sinon, convertissez d'abord la photo avec <a href="/heic-en-jpg">l'outil HEIC</a>. Les GIF ne sont pas pris en charge. Les images animées (PNG ou WebP) sont refusées, car seule la première image serait gardée. Un fichier de plus de 300 Mo (100 Mo sur iPhone et iPad) est refusé avant d'être lu. Les téléphones limitent la mémoire par onglet : sur iPhone et iPad, une image de plus de 25 mégapixels est refusée (utilisez un ordinateur), et une image de plus de 16 mégapixels est réduite à 16 mégapixels, limite de Safari ; le résultat le dit.</p>
+  </Fragment>
+</ToolLayout>
