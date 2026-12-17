@@ -47,8 +47,9 @@ export const ERRORS = {
   webp: 'Ce navigateur ne sait pas enregistrer en WebP : choisissez JPG ou PNG.',
 } as const;
 
-export function weightError(maxBytes: number): string {
-  return `Impossible de passer sous ${weightLabel(maxBytes)} sans descendre sous ${MIN_SIDE} px de côté : aucun fichier produit. Choisissez un poids plus élevé, ou le JPG.`;
+export function weightError(maxBytes: number, format: ImageFormat): string {
+  const advice = format === 'jpeg' ? 'Choisissez un poids plus élevé.' : 'Choisissez un poids plus élevé, ou le JPG.';
+  return `Impossible de passer sous ${weightLabel(maxBytes)}, même réduite à ${MIN_SIDE} px de côté : aucun fichier produit. ${advice}`;
 }
 
 /** Traitement d'une image (exporté pour les tests). */
@@ -94,7 +95,7 @@ export async function compress(req: Payload): Promise<Result> {
     };
     const first: Attempt = { width: start.width, height: start.height, quality: req.quality };
     const found = req.maxBytes === null ? { blob: await encode(first), attempt: first } : await fitWeight(first, req.format !== 'png', req.maxBytes, encode);
-    if (!found) throw new Error(weightError(req.maxBytes!));
+    if (!found) throw new Error(weightError(req.maxBytes!, req.format));
     const { blob, attempt } = found;
     return {
       blob,

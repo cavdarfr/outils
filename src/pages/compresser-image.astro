@@ -18,9 +18,9 @@ import Tool from '../tools/compresser-image/Tool';
     <h3>Qu'arrive-t-il à mon image ?</h3>
     <p>Elle est réencodée en JPG, en WebP ou en PNG, avec la qualité et la taille choisies. Elle est réduite, jamais agrandie ni recadrée : les proportions sont gardées, et la photo reste à l'endroit (son orientation est appliquée). Aucune métadonnée n'est recopiée : les données EXIF, dont la position GPS et le modèle d'appareil, et le XMP disparaissent.</p>
     <h3>Comment fonctionne le poids maximal ?</h3>
-    <p>L'outil baisse d'abord la qualité, jusqu'à 50 %, puis la taille, jusqu'à passer sous la limite. Le résultat indique ce qui a été abaissé. S'il faudrait descendre sous 256 pixels de côté, l'image est marquée en échec et rien n'est proposé au téléchargement. Ici, 1 Mo vaut 1 000 000 octets, un peu moins que le mégaoctet de 1 048 576 octets compté par certains sites : le fichier passe dans les deux cas.</p>
+    <p>L'outil baisse d'abord la qualité, jusqu'à 50 %, puis la taille, jusqu'à passer sous la limite. Le résultat indique ce qui a été abaissé. Si l'image dépasse encore la limite une fois réduite à 256 pixels de côté, elle est marquée en échec et rien n'est proposé au téléchargement. Ici, 1 Mo vaut 1 000 000 octets, un peu moins que les 1 048 576 octets comptés par certains sites : le fichier passe dans les deux cas.</p>
     <h3>Pourquoi mon image est-elle plus lourde qu'avant ?</h3>
-    <p>Une image déjà très compressée peut grossir une fois réencodée. Un PNG n'est pas optimisé : son poids ne baisse que si sa taille baisse. Le résultat le signale. Gardez alors l'original, ou choisissez une qualité plus basse, le JPG ou une taille plus petite.</p>
+    <p>Une image déjà très compressée peut grossir une fois réencodée. Un PNG n'est pas optimisé : son poids baisse surtout quand sa taille baisse. Le résultat le signale. Gardez alors l'original, ou choisissez une qualité plus basse, le JPG ou une taille plus petite.</p>
     <h3>JPG, WebP ou PNG ?</h3>
     <p>JPG pour les photos : accepté partout. WebP : plus léger à qualité égale, mais refusé par certains sites ; certains navigateurs, dont Safari, ne savent pas l'enregistrer, et l'option n'est alors pas proposée. PNG pour les captures d'écran, les logos et la transparence : sans perte, mais plus lourd.</p>
     <h3>Les couleurs et la transparence sont-elles gardées ?</h3>

@@ -68,16 +68,15 @@ export interface Attempt {
 export const QUALITY_FLOOR = 0.5;
 /** Plus grand côté en dessous duquel l'outil renonce à réduire l'image pour tenir un poids maximal. */
 export const MIN_SIDE = 256;
-/** Réductions de taille au plus avant de renoncer (chacune retire au moins 10 % de chaque côté). */
-const MAX_STEPS = 12;
 /** Essais de qualité, par dichotomie, entre la qualité plancher et la qualité demandée. */
 const QUALITY_STEPS = 3;
 
 /**
  * Cherche un encodage sous `maxBytes` : la qualité demandée d'abord, puis une qualité plus basse (jusqu'à
  * QUALITY_FLOOR, la plus haute qui tient), puis des dimensions plus petites, essayées chacune à la qualité
- * demandée puis plus basse. Les dimensions ne font que baisser : jamais d'agrandissement.
- * Renvoie null si l'image ne tient pas sous la limite sans descendre sous MIN_SIDE.
+ * demandée puis plus basse. Le plus grand côté baisse d'au moins 10 % à chaque tour, jamais sous MIN_SIDE,
+ * qui est essayé avant de renoncer : la recherche se termine toujours, sans jamais agrandir.
+ * Renvoie null si l'image ne tient pas sous la limite, même à MIN_SIDE de côté et à la qualité plancher.
  */
 export async function fitWeight<B extends { size: number }>(
   start: Attempt,
@@ -88,20 +87,18 @@ export async function fitWeight<B extends { size: number }>(
   let attempt = start;
   let blob = await encode(attempt);
   if (blob.size <= maxBytes) return { blob, attempt };
-  for (let step = 0; ; step++) {
+  for (;;) {
     if (lossy && start.quality > QUALITY_FLOOR) {
       const floor = { ...attempt, quality: QUALITY_FLOOR };
       const low = await encode(floor);
       if (low.size <= maxBytes) return refineQuality(floor, low, start.quality, maxBytes, encode);
       blob = low;
     }
-    if (step >= MAX_STEPS) return null;
-    // Trop lourd même à la qualité plancher : dimensions réduites au prorata du poids à perdre.
-    const scale = Math.min(0.9, Math.sqrt(maxBytes / blob.size) * 0.95);
-    const width = Math.floor(attempt.width * scale);
-    const height = Math.floor(attempt.height * scale);
-    if (Math.max(width, height) < MIN_SIDE || Math.min(width, height) < 1) return null;
-    attempt = { width, height, quality: start.quality };
+    const side = Math.max(attempt.width, attempt.height);
+    if (side <= MIN_SIDE) return null;
+    // Trop lourd même à la qualité plancher : côté réduit au prorata du poids à perdre, MIN_SIDE au moins.
+    const target = Math.max(MIN_SIDE, Math.floor(side * Math.min(0.9, Math.sqrt(maxBytes / blob.size) * 0.95)));
+    attempt = { ...fitWithin(attempt.width, attempt.height, target), quality: start.quality };
     blob = await encode(attempt);
     if (blob.size <= maxBytes) return { blob, attempt };
   }

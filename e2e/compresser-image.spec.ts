@@ -8,15 +8,19 @@ const JPG = 'fixtures/photo-exif-gps.jpg';
 const PNG = 'fixtures/exemple.png';
 const HEIC = 'fixtures/exemple.heic';
 
-/** PNG synthétique : bruit pseudo-aléatoire (incompressible) en RVB, bloc acTL en option (PNG animé). */
-function noisePng(width: number, height: number, animated = false): Buffer {
-  const row = width * 3 + 1;
+/**
+ * PNG synthétique de bruit pseudo-aléatoire (incompressible), en RVB ou en RVBA (alpha de 192 à 255,
+ * environ 3,5 octets par pixel une fois réencodé), avec un bloc acTL en option (PNG animé).
+ */
+function noisePng(width: number, height: number, { animated = false, alpha = false } = {}): Buffer {
+  const channels = alpha ? 4 : 3;
+  const row = width * channels + 1;
   const raw = Buffer.alloc(row * height);
   let seed = 1;
   for (let y = 0; y < height; y++) {
     for (let i = 1; i < row; i++) {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-      raw[y * row + i] = seed >>> 24;
+      raw[y * row + i] = alpha && i % 4 === 0 ? 192 + (seed >>> 26) : seed >>> 24;
     }
   }
   const chunk = (type: string, data: Buffer) => {
@@ -31,7 +35,7 @@ function noisePng(width: number, height: number, animated = false): Buffer {
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8;
-  ihdr[9] = 2;
+  ihdr[9] = alpha ? 6 : 2;
   const actl = Buffer.alloc(8);
   actl.writeUInt32BE(2, 0);
   return Buffer.concat([
@@ -102,11 +106,11 @@ test('poids maximal impossible à tenir : échec, rien à télécharger', async 
   await gotoTool(page, '/compresser-image');
   await page.getByRole('radio', { name: 'PNG' }).check();
   await page.getByLabel('Poids maximal').selectOption({ label: '200 Ko max' });
-  // Bruit incompressible en PNG, environ 3 octets par pixel : passer sous 200 Ko demanderait moins de 256 px de côté.
-  await page.getByTestId('file-input').setInputFiles({ name: 'bruit.png', mimeType: 'image/png', buffer: noisePng(400, 400) });
+  // Bruit incompressible avec transparence en PNG : 256 × 256 px pèsent encore plus de 200 Ko.
+  await page.getByTestId('file-input').setInputFiles({ name: 'bruit.png', mimeType: 'image/png', buffer: noisePng(400, 400, { alpha: true }) });
   const item = page.locator('.file').first();
   await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 60_000 });
-  await expect(item.locator('.file-detail')).toContainText('Impossible de passer sous 200 Ko');
+  await expect(item.locator('.file-detail')).toContainText('Impossible de passer sous 200 Ko, même réduite à 256 px de côté');
   await expect(item.getByRole('link', { name: /^Télécharger/ })).toHaveCount(0);
 });
 
@@ -172,7 +176,7 @@ test('lot de deux images : total avant et après, archive ZIP', async ({ page, b
 test('refus : image animée, fichier qui n’est pas une image', async ({ page }) => {
   await gotoTool(page, '/compresser-image');
   await page.getByTestId('file-input').setInputFiles([
-    { name: 'anime.png', mimeType: 'image/png', buffer: noisePng(10, 10, true) },
+    { name: 'anime.png', mimeType: 'image/png', buffer: noisePng(10, 10, { animated: true }) },
     { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('bonjour') },
   ]);
   const items = page.locator('.file');

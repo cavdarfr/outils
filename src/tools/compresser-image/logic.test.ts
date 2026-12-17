@@ -109,17 +109,27 @@ describe('poids maximal', () => {
     expect(r!.attempt.width).toBeLessThan(1000);
   });
 
-  it('impossible sans descendre sous le côté minimal : échec, aucun encodage trop petit', async () => {
+  it('impossible même au côté minimal : échec, aucun encodage plus petit', async () => {
     const e = encoder(lossy);
     expect(await fitWeight(start, true, 1000, e.encode)).toBeNull();
     for (const a of e.attempts) expect(Math.max(a.width, a.height)).toBeGreaterThanOrEqual(MIN_SIDE);
+    expect(e.attempts.at(-1)).toEqual({ width: MIN_SIDE, height: MIN_SIDE, quality: QUALITY_FLOOR });
   });
 
-  it('poids qui baisse à peine avec la taille : nombre d’essais borné, puis échec', async () => {
+  it('côté minimal essayé avant de renoncer, même si la réduction calculée passe en dessous', async () => {
+    const e = encoder(lossy);
+    // 256 × 256 à la qualité plancher tient tout juste ; la réduction estimée depuis 400 px viserait 243 px.
+    const r = await fitWeight({ width: 400, height: 400, quality: 0.8 }, true, MIN_SIDE * MIN_SIDE * QUALITY_FLOOR, e.encode);
+    expect(r?.attempt).toMatchObject({ width: MIN_SIDE, height: MIN_SIDE });
+  });
+
+  it('poids qui baisse à peine avec la taille : la recherche se termine, au côté minimal', async () => {
     const e = encoder(() => 0);
     const slow = async (a: Attempt) => ({ size: 2_000_000 + (await e.encode(a)).size + a.width });
-    expect(await fitWeight({ width: 100_000, height: 100_000, quality: 0.8 }, true, 1_000_000, slow)).toBeNull();
-    expect(e.attempts.length).toBeLessThanOrEqual(30);
+    expect(await fitWeight({ width: 100_000, height: 60_000, quality: 0.8 }, true, 1_000_000, slow)).toBeNull();
+    // Au plus deux encodages par tour, et au moins 10 % de côté en moins à chaque tour.
+    expect(e.attempts.length).toBeLessThanOrEqual(2 * Math.ceil(Math.log(MIN_SIDE / 100_000) / Math.log(0.9)) + 2);
+    expect(Math.max(e.attempts.at(-1)!.width, e.attempts.at(-1)!.height)).toBe(MIN_SIDE);
   });
 });
 

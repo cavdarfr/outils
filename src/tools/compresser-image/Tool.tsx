@@ -23,7 +23,7 @@ function canEncodeWebp(): boolean {
 const FORMAT_HINT: Record<ImageFormat, string> = {
   jpeg: 'JPG : accepté partout ; la transparence devient un fond blanc.',
   webp: 'WebP : plus léger, mais refusé par certains sites.',
-  png: 'PNG : sans perte ; son poids ne baisse que si sa taille baisse.',
+  png: 'PNG : sans perte et non optimisé ; pour l’alléger, réduisez sa taille.',
 };
 
 /** Retrouve l'option d'une liste à partir de la valeur d'un `<select>` (chaîne vide : null). */
