@@ -17,7 +17,7 @@
   "dependencies": {
     "@astrojs/preact": "^6.1.7",
     "@cantoo/pdf-lib": "^2.11.1",
-    "astro": "^7.5.1",
+    "astro": "^7.5.3",
     "fflate": "^0.8.4",
     "libheif-js": "^1.23.5",
     "pdfjs-dist": "^6.5.438",
@@ -26,11 +26,11 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@axe-core/playwright": "^4.14.1",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.177.0"
   },
   "packageManager": "pnpm@11.7.0",
   "engines": {
