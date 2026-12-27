@@ -162,7 +162,7 @@ h3 {
   padding: 0;
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 24px;
 }
 .card {
@@ -184,6 +184,9 @@ h3 {
   aspect-ratio: 1.48;
 }
 .illustration.heic-en-jpg { background-position: right center; }
+.illustration.pdf-pages {
+  background: url('/illustration-pdf-pages.webp') center / cover no-repeat;
+}
 .card-body {
   display: grid;
   align-content: start;

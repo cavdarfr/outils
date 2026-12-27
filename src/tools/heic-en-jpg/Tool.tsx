@@ -2,8 +2,9 @@ import { useState } from 'preact/hooks';
 import Dropzone from '../../components/Dropzone';
 import ResultList from '../../components/ResultList';
 import { formatBytes, isAppleMobile } from '../../lib/files';
+import { pixelBudget } from '../../lib/image';
 import { useFileJobs } from '../../lib/useFileJobs';
-import { outputName, pixelBudget, type OutputFormat } from './logic';
+import { outputName, type OutputFormat } from './logic';
 import type { ConvertPayload, ConvertResult } from './worker';
 
 const SIZES: Array<{ label: string; value: number | null }> = [
@@ -37,7 +38,7 @@ export default function Tool() {
       (file, res) => ({
         blob: res.blob,
         name: outputName(file.name, format),
-        detail: `${res.width} × ${res.height} px · ${formatBytes(res.blob.size)}`,
+        detail: `${res.width} × ${res.height} px · ${formatBytes(res.blob.size)}${res.reduced ? ' · réduite pour la mémoire de cet appareil' : ''}`,
       }),
     );
   }

@@ -1,7 +1,20 @@
 /// <reference lib="webworker" />
-import { MIME, type OutputFormat } from './logic';
+import { type OutputFormat } from './logic';
 import { LIBHEIF_URL } from './vendor';
-import { drawOnCanvas, fitWithin, isHeif, tooLargeMessage } from '../../lib/image';
+import {
+  HEADER_BYTES,
+  IMAGE_MIME,
+  assertInputSize,
+  assertWithinBudget,
+  decodeOriented,
+  drawOnCanvas,
+  fitPixels,
+  fitWithin,
+  imageDimensions,
+  isHeif,
+  tooLargeMessage,
+  type PixelBudget,
+} from '../../lib/image';
 import { serveJobs } from '../../lib/job-host';
 
 export interface ConvertPayload {
@@ -9,7 +22,7 @@ export interface ConvertPayload {
   format: OutputFormat;
   quality: number;
   maxSide: number | null;
-  pixelBudget: number;
+  pixelBudget: PixelBudget;
 }
 
 export interface ConvertResult {
@@ -17,6 +30,8 @@ export interface ConvertResult {
   width: number;
   height: number;
   decoder: 'natif' | 'libheif';
+  /** Réduite au-delà du réglage choisi, pour tenir dans la mémoire de l'appareil. */
+  reduced: boolean;
 }
 
 type Libheif = {
@@ -49,7 +64,7 @@ function loadLibheif(): Promise<Libheif> {
   return libheifPromise;
 }
 
-async function decodeWithLibheif(bytes: Uint8Array, budget: number): Promise<ImageBitmap> {
+async function decodeWithLibheif(bytes: Uint8Array, budget: PixelBudget): Promise<ImageBitmap> {
   const lib = await loadLibheif();
   const images = new lib.HeifDecoder().decode(bytes);
   const image = images[0];
@@ -57,7 +72,9 @@ async function decodeWithLibheif(bytes: Uint8Array, budget: number): Promise<Ima
   try {
     const width = image.get_width();
     const height = image.get_height();
-    if (width * height > budget) throw new Error(tooLargeMessage(width, height));
+    if (width * height > budget.decode || Math.max(width, height) > budget.maxSide) {
+      throw new Error(tooLargeMessage(width, height));
+    }
     const data = new Uint8ClampedArray(width * height * 4);
     await new Promise<void>((resolve, reject) =>
       image.display({ data, width, height }, (result) => (result ? resolve() : reject(new Error('Décodage HEIC impossible.')))),
@@ -68,9 +85,9 @@ async function decodeWithLibheif(bytes: Uint8Array, budget: number): Promise<Ima
   }
 }
 
-async function decode(file: File, budget: number): Promise<{ bitmap: ImageBitmap; decoder: 'natif' | 'libheif' }> {
+async function decode(file: File, budget: PixelBudget): Promise<{ bitmap: ImageBitmap; decoder: 'natif' | 'libheif' }> {
   try {
-    return { bitmap: await createImageBitmap(file), decoder: 'natif' };
+    return { bitmap: await decodeOriented(file), decoder: 'natif' };
   } catch {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (isHeif(bytes)) return { bitmap: await decodeWithLibheif(bytes, budget), decoder: 'libheif' };
@@ -79,14 +96,23 @@ async function decode(file: File, budget: number): Promise<{ bitmap: ImageBitmap
 }
 
 async function convert(req: ConvertPayload): Promise<ConvertResult> {
+  assertInputSize(req.file.size, req.pixelBudget);
+  const header = new Uint8Array(await req.file.slice(0, HEADER_BYTES).arrayBuffer());
+  // En-tête illisible (GIF, BMP…) : on décode quand même, le contrôle après décodage prend le relais.
+  if (imageDimensions(header)) assertWithinBudget(header, req.pixelBudget);
+
   const { bitmap, decoder } = await decode(req.file, req.pixelBudget);
   try {
-    // Le décodage natif a déjà eu lieu ; ce contrôle évite au moins d'allouer en plus le canvas de sortie.
-    if (bitmap.width * bitmap.height > req.pixelBudget) throw new Error(tooLargeMessage(bitmap.width, bitmap.height));
-    const size = fitWithin(bitmap.width, bitmap.height, req.maxSide);
+    // Contrôle de secours si l'en-tête n'était pas lisible (ex. AVIF, GIF) ou sous-estimait la taille réelle.
+    if (bitmap.width * bitmap.height > req.pixelBudget.decode || Math.max(bitmap.width, bitmap.height) > req.pixelBudget.maxSide) {
+      throw new Error(tooLargeMessage(bitmap.width, bitmap.height));
+    }
+    const bounded = fitWithin(bitmap.width, bitmap.height, req.maxSide);
+    const size = fitPixels(bounded.width, bounded.height, req.pixelBudget.output);
     const { canvas } = drawOnCanvas(bitmap, size.width, size.height, req.format);
-    const blob = await canvas.convertToBlob({ type: MIME[req.format], quality: req.quality });
-    return { blob, width: size.width, height: size.height, decoder };
+    const blob = await canvas.convertToBlob({ type: IMAGE_MIME[req.format], quality: req.quality });
+    const reduced = size.width < bounded.width || size.height < bounded.height;
+    return { blob, width: size.width, height: size.height, decoder, reduced };
   } finally {
     bitmap.close();
   }
