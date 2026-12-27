@@ -34,8 +34,8 @@ const EXCERPTS = { vite: (text) => text.split('# Licenses of bundled dependencie
  * `pkg` / `version` : paquet qui les apporte, pour que le test signale une mise à jour à vérifier.
  */
 export const STATIC_NOTICES = [
-  { key: 'emscripten@3.1.61', license: 'MIT OR NCSA', file: 'emscripten-3.1.61.txt', pkg: 'libheif-js', version: '1.23.5', note: 'Runtime JavaScript (Embind) compilé dans libheif-bundle.mjs' },
-  { key: 'libde265@1.0.15', license: 'LGPL-3.0-or-later', file: 'libde265-1.0.15.txt', pkg: 'libheif-js', version: '1.23.5', note: 'Décodeur H.265 compilé dans libheif-bundle.mjs' },
+  { key: 'emscripten@3.1.61', license: 'MIT OR NCSA', file: 'emscripten-3.1.61.txt', pkg: 'libheif-js', version: '1.23.7', note: 'Runtime JavaScript (Embind) compilé dans libheif-bundle.mjs' },
+  { key: 'libde265@1.0.15', license: 'LGPL-3.0-or-later', file: 'libde265-1.0.15.txt', pkg: 'libheif-js', version: '1.23.7', note: 'Décodeur H.265 compilé dans libheif-bundle.mjs' },
   { key: '@babel/helpers', license: 'MIT', file: 'babel-helpers.txt', pkg: '@astrojs/runtime', note: 'Helpers précompilés dans le runtime client d’Astro' },
 ];
 
