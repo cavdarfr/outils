@@ -112,7 +112,7 @@ export const HEADER_BYTES = 512 * 1024;
 /**
  * Largeur et hauteur déclarées dans l'en-tête d'un JPEG (SOF), PNG (IHDR), WebP (VP8, VP8L, VP8X)
  * ou HEIC (propriété `ispe` de l’image principale, via `pitm` et `ipma`).
- * Renvoie null si l'en-tête est illisible : l'appelant refuse alors le fichier par prudence.
+ * Renvoie null si l'en-tête est illisible : à l'appelant de refuser le fichier ou de contrôler la taille après décodage.
  */
 export function imageDimensions(bytes: Uint8Array): { width: number; height: number } | null {
   const kind = detectImageKind(bytes);
