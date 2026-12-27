@@ -3,15 +3,15 @@ import Base from '../layouts/Base.astro';
 import { LIBHEIF_URL, LIBHEIF_VERSION } from '../tools/heic-en-jpg/vendor';
 import { PDFJS_ASSETS, PDFJS_VERSION } from '../tools/pdf-pages/vendor';
 
-// Sources exactes du binaire libheif-bundle.mjs servi (libheif-js 1.23.5 assemble la release v1.23.5 de
-// libheif-emscripten, compilée avec Emscripten 3.1.61 depuis libheif 413e2a8 et libde265 1.0.15). À revoir à
+// Sources exactes du binaire libheif-bundle.mjs servi (libheif-js 1.23.7 assemble la release v1.23.7 de
+// libheif-emscripten, compilée avec Emscripten 3.1.61 depuis libheif 12a259a et libde265 1.0.15). À revoir à
 // chaque mise à jour de libheif-js, comme scripts/notices/ (un test unitaire compare la version).
-if (LIBHEIF_VERSION !== '1.23.5') throw new Error('libheif-js a changé : mettre à jour les sources dans licences.astro');
+if (LIBHEIF_VERSION !== '1.23.7') throw new Error('libheif-js a changé : mettre à jour les sources dans licences.astro');
 const libheifSources = [
-  { name: 'libheif (commit 413e2a8)', url: 'https://github.com/strukturag/libheif/tree/413e2a87e6a70b3eccc3a3adc5801179dd2d9e00' },
+  { name: 'libheif (commit 12a259a)', url: 'https://github.com/strukturag/libheif/tree/12a259a5882dd99d45ec5fc77e296a3b620d1e2e' },
   { name: 'libde265 1.0.15', url: 'https://github.com/strukturag/libde265/tree/v1.0.15' },
-  { name: 'libheif-emscripten v1.23.5 (compilation WebAssembly, Emscripten 3.1.61)', url: 'https://github.com/catdad-experiments/libheif-emscripten/tree/v1.23.5' },
-  { name: 'libheif-js 1.23.5 (assemblage du paquet npm)', url: 'https://github.com/catdad-experiments/libheif-js/tree/1.23.5' },
+  { name: 'libheif-emscripten v1.23.7 (compilation WebAssembly, Emscripten 3.1.61)', url: 'https://github.com/catdad-experiments/libheif-emscripten/tree/v1.23.7' },
+  { name: 'libheif-js 1.23.7 (assemblage du paquet npm)', url: 'https://github.com/catdad-experiments/libheif-js/tree/1.23.7' },
 ];
 
 const libs = [

@@ -19,7 +19,7 @@
     "@cantoo/pdf-lib": "^2.11.1",
     "astro": "^7.5.1",
     "fflate": "^0.8.4",
-    "libheif-js": "^1.23.5",
+    "libheif-js": "^1.23.7",
     "pdfjs-dist": "^6.5.438",
     "preact": "^11.3.0"
   },
