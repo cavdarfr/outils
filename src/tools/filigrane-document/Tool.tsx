@@ -86,8 +86,10 @@ export default function Tool() {
     invalidate();
   }
 
-  // Date du jour côté navigateur (la page est construite à l'avance).
-  useEffect(() => set('text', `Copie le ${frenchDate(new Date())}`), []);
+  // Date du jour côté navigateur (la page est construite à l'avance). Cet effet passe après l'activation de la page :
+  // un texte saisi entre-temps est conservé.
+  const initialText = settings.text;
+  useEffect(() => setSettings((s) => (s.text === initialText ? { ...s, text: `Copie le ${frenchDate(new Date())}` } : s)), []);
 
   // Aperçu : rendu du fichier choisi, chargé une fois par fichier, jamais pendant un traitement
   // (mémoire : l'image décodée de l'aperçu ne s'ajoute pas à celles du worker).
