@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { exifTags, gotoTool, guardNetwork, recordCspViolations } from './helpers';
@@ -97,6 +98,66 @@ test("signale un fichier qui n'est pas une image", async ({ page }) => {
   const item = page.locator('.file').first();
   await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 15_000 });
   await expect(item.locator('.file-detail')).toContainText('Format non reconnu');
+});
+
+test("convertit un GIF, dont les dimensions ne sont pas lues dans l'en-tête", async ({ page, baseURL }) => {
+  const guard = guardNetwork(page, baseURL!);
+  await gotoTool(page, '/heic-en-jpg');
+  const gif = Buffer.from('R0lGODdhAQABAIAAAP///////ywAAAAAAQABAAACAkQBADs=', 'base64');
+  await page.getByTestId('file-input').setInputFiles({ name: 'point.gif', mimeType: 'image/gif', buffer: gif });
+  const item = page.locator('.file').first();
+  await expect(item).toHaveAttribute('data-status', 'ok', { timeout: 15_000 });
+  await expect(item.locator('.file-detail')).toContainText('1 × 1 px');
+  await guard.assertClean();
+});
+
+test("refuse avant décodage une image dont l'en-tête annonce trop de pixels", async ({ page }) => {
+  await gotoTool(page, '/heic-en-jpg');
+  // En-tête PNG seul, 20 000 × 20 000 px : sans contrôle préalable, l'erreur serait « Format non reconnu ».
+  const png = Buffer.alloc(33);
+  png.write('\x89PNG\r\n\x1a\n', 0, 'latin1');
+  png.writeUInt32BE(13, 8);
+  png.write('IHDR', 12, 'latin1');
+  png.writeUInt32BE(20_000, 16);
+  png.writeUInt32BE(20_000, 20);
+  await page.getByTestId('file-input').setInputFiles({ name: 'geante.png', mimeType: 'image/png', buffer: png });
+  const item = page.locator('.file').first();
+  await expect(item).toHaveAttribute('data-status', 'erreur', { timeout: 15_000 });
+  await expect(item.locator('.file-detail')).toContainText('400 mégapixels');
+});
+
+test('réduit une image de 20 mégapixels sur iPhone et le signale', async ({ page, isMobile }) => {
+  // PNG noir de 5000 × 4000 px, 1 bit par pixel.
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(5000, 0);
+  ihdr.writeUInt32BE(4000, 4);
+  ihdr[8] = 1;
+  const png = Buffer.concat([
+    Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(Buffer.alloc(4000 * (1 + 625)))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+  await gotoTool(page, '/heic-en-jpg');
+  await page.getByTestId('file-input').setInputFiles({ name: 'grande.png', mimeType: 'image/png', buffer: png });
+  const item = page.locator('.file').first();
+  await expect(item).toHaveAttribute('data-status', 'ok', { timeout: 30_000 });
+  const detail = item.locator('.file-detail');
+  if (isMobile) {
+    await expect(detail).toContainText('4472 × 3577 px');
+    await expect(detail).toContainText('réduite pour la mémoire de cet appareil');
+  } else {
+    await expect(detail).toContainText('5000 × 4000 px');
+    await expect(detail).not.toContainText('réduite');
+  }
 });
 
 test("la file reprend après l'échec d'un envoi au worker", async ({ page }) => {

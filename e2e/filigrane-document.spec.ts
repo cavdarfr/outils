@@ -45,6 +45,24 @@ test('la page se charge, accessible, sans requête externe', async ({ page, base
   await guard.assertClean();
 });
 
+test("un texte saisi dès l'activation de la page n'est pas remplacé par la date", async ({ page }) => {
+  // Saisie au moment exact où l'îlot devient actif, avant les effets différés de Preact.
+  await page.addInitScript((text) => {
+    new MutationObserver((_, observer) => {
+      const field = document.querySelector<HTMLTextAreaElement>('astro-island:not([ssr]) textarea');
+      if (!field) return;
+      observer.disconnect();
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      document.documentElement.dataset.saisie = 'faite';
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['ssr'] });
+  }, TEXT);
+  await gotoTool(page, '/filigrane-document');
+  await expect(page.locator('html')).toHaveAttribute('data-saisie', 'faite');
+  await page.waitForTimeout(500);
+  await expect(page.getByLabel('Texte du filigrane')).toHaveValue(TEXT);
+});
+
 test('lot PDF + photo : filigrane sur chaque page, métadonnées de la photo supprimées', async ({ page, baseURL }) => {
   const guard = guardNetwork(page, baseURL!);
   await gotoTool(page, '/filigrane-document');
